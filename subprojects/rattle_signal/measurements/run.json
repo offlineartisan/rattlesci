@@ -1,0 +1,60 @@
+{
+  "seed": 20261222,
+  "rounds": 13,
+  "warmup": 2,
+  "cpu_pin": 0,
+  "machine": "x86_64",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "scipy": "1.18.1",
+  "numpy": "2.5.5",
+  "medians_ms": {
+    "sosfilt_64ch_f64": {
+      "upstream-shipped": 33.429891991545446,
+      "gedk-rust-orig": 31.742312,
+      "gedk-rattle-opt": 11.518448,
+      "gedk-rust-backport": 13.381979
+    },
+    "sosfilt_64ch_f32": {
+      "upstream-shipped": 32.17399600544013,
+      "gedk-rust-orig": 31.935066,
+      "gedk-rattle-opt": 6.28247,
+      "gedk-rust-backport": 7.262237
+    },
+    "sosfilt_1ch_f64": {
+      "upstream-shipped": 1.239235993125476,
+      "gedk-rust-orig": 1.202105,
+      "gedk-rattle-opt": 0.786743,
+      "gedk-rust-backport": 1.062492
+    },
+    "lfilter_64ch_f64": {
+      "upstream-shipped": 18.507700006011873,
+      "gedk-rust-orig": 7.392782,
+      "gedk-rattle-opt": 3.466363,
+      "gedk-rust-backport": 3.781076
+    },
+    "lfilter_64ch_f32": {
+      "upstream-shipped": 17.244118003873155,
+      "gedk-rust-orig": 7.376182,
+      "gedk-rattle-opt": 2.34529,
+      "gedk-rust-backport": 2.320013
+    },
+    "upfirdn_16ch_1_1_f64": {
+      "upstream-shipped": 13.548783987062052,
+      "gedk-rust-orig": 16.224767,
+      "gedk-rattle-opt": 6.096179,
+      "gedk-rust-backport": 11.771675
+    },
+    "convolve2d_512_f64": {
+      "upstream-shipped": 31.72858600737527,
+      "gedk-rust-orig": 14.27897,
+      "gedk-rattle-opt": 5.012507,
+      "gedk-rust-backport": 9.11063
+    },
+    "convolve2d_512_f32": {
+      "upstream-shipped": 31.570017003105022,
+      "gedk-rust-orig": 9.551511,
+      "gedk-rattle-opt": 1.611888,
+      "gedk-rust-backport": 6.965097
+    }
+  }
+}

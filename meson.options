@@ -32,3 +32,9 @@ option('use-system-libraries', type: 'array',
 option('_without-fortran', type: 'boolean', value: false,
        description: 'If set to true, build without a Fortran compiler ' +
                     '(the deprecated `scipy.odr` will be missing)')
+option('rattle', type: 'feature', value: 'auto',
+       description: 'Build the vendored rattle-signal kernels (needs cargo). ' +
+                    'Without them scipy uses only its own kernels.')
+option('rattle-proved', type: 'boolean', value: false,
+       description: 'Link the formally proved AVX2 kernels into rattle-signal ' +
+                    '(x86-64 Linux; needs Bazel and the Rattle toolchain).')

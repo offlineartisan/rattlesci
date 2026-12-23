@@ -1,0 +1,279 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.rattle_signal_base.crate.given use
+    cmul_split_f64_base-given, correlate1d_sym_f64_base-given,
+    fft_radix2_bfly_f64_base-given,
+    fft_stockham_radix4_group_f64_base-given, fft_stockham_radix8_group_f64_base-given,
+    fir_row_accum_f32_base-given, fir_row_accum_f64_base-given,
+    horner_cubic_f64_base-given,
+    lfilter_biquad_f32_base-given, lfilter_biquad_f64_base-given,
+    sos_section_f32_base-given, sos_section_f64_base-given,
+    spline_anticausal_f64_base-given, spline_causal_f64_base-given
+from Rattle.rattle_signal_base.specs use
+    bfly_step64, cmul64, corr1d_sym_acc64,
+    fir_acc32, fir_acc64, horner_cubic64,
+    lfilt_run32, lfilt_run64, lfilt_sample32, lfilt_sample64,
+    radix4_group_elem64, radix8_group_elem64,
+    sos_run32, sos_run64, sos_sample32, sos_sample64,
+    spline_anticausal64, spline_causal64
+from RattleIeee.Float use canonical_nan, canonicalize
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub sos_section_f32_base {𝓁} : sos_section_f32_base-given {𝓁, _}
+sos_section_f32_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.output.old ≡ length now.args.output.old)
+    × ((canonicalize now.r1, canonicalize now.r2)
+        ≡ sos_run32 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            now.i)
+    × ((k : ℕ) → k < now.i →
+        canonicalize (get_or now.output.old k canonical_nan)
+        ≡ sos_sample32 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            k);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub sos_section_f64_base {𝓁} : sos_section_f64_base-given {𝓁, _}
+sos_section_f64_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.output.old ≡ length now.args.output.old)
+    × ((canonicalize now.r1, canonicalize now.r2)
+        ≡ sos_run64 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            now.i)
+    × ((k : ℕ) → k < now.i →
+        canonicalize (get_or now.output.old k canonical_nan)
+        ≡ sos_sample64 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            k);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub lfilter_biquad_f32_base {𝓁} : lfilter_biquad_f32_base-given {𝓁, _}
+lfilter_biquad_f32_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.output.old ≡ length now.args.output.old)
+    × ((canonicalize now.s1, canonicalize now.s2)
+        ≡ lfilt_run32 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            now.i)
+    × ((k : ℕ) → k < now.i →
+        canonicalize (get_or now.output.old k canonical_nan)
+        ≡ lfilt_sample32 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            k);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub lfilter_biquad_f64_base {𝓁} : lfilter_biquad_f64_base-given {𝓁, _}
+lfilter_biquad_f64_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.output.old ≡ length now.args.output.old)
+    × ((canonicalize now.s1, canonicalize now.s2)
+        ≡ lfilt_run64 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            now.i)
+    × ((k : ℕ) → k < now.i →
+        canonicalize (get_or now.output.old k canonical_nan)
+        ≡ lfilt_sample64 now.b0 now.b1 now.b2 now.a1 now.a2 now.input.now
+            (get_or now.args.state.old 0 canonical_nan)
+            (get_or now.args.state.old 1 canonical_nan)
+            k);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fir_row_accum_f32_base {𝓁} : fir_row_accum_f32_base-given {𝓁, _}
+fir_row_accum_f32_base = record {
+  loop-j = λ now.
+    (now.j ≤ now.n_out)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.j →
+        canonicalize (get_or now.out.old k canonical_nan)
+        ≡ fir_acc32 (get_or now.args.out.old k canonical_nan) now.x.now now.h.now k now.n_h)
+    × ((k : ℕ) → now.j ≤ k → k < now.n_out →
+        get_or now.out.old k canonical_nan ≡ get_or now.args.out.old k canonical_nan);
+  loop-j-measure = λ now. now.n_out - now.j;
+  loop-m = λ now.
+    (now.m ≤ now.n_h)
+    × (canonicalize now.acc
+        ≡ fir_acc32 (get_or now.args.out.old now.j canonical_nan) now.x.now now.h.now now.j now.m);
+  loop-m-measure = λ now. now.n_h - now.m;
+}
+
+abbrev pub fir_row_accum_f64_base {𝓁} : fir_row_accum_f64_base-given {𝓁, _}
+fir_row_accum_f64_base = record {
+  loop-j = λ now.
+    (now.j ≤ now.n_out)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.j →
+        canonicalize (get_or now.out.old k canonical_nan)
+        ≡ fir_acc64 (get_or now.args.out.old k canonical_nan) now.x.now now.h.now k now.n_h)
+    × ((k : ℕ) → now.j ≤ k → k < now.n_out →
+        get_or now.out.old k canonical_nan ≡ get_or now.args.out.old k canonical_nan);
+  loop-j-measure = λ now. now.n_out - now.j;
+  loop-m = λ now.
+    (now.m ≤ now.n_h)
+    × (canonicalize now.acc
+        ≡ fir_acc64 (get_or now.args.out.old now.j canonical_nan) now.x.now now.h.now now.j now.m);
+  loop-m-measure = λ now. now.n_h - now.m;
+}
+
+abbrev pub cmul_split_f64_base {𝓁} : cmul_split_f64_base-given {𝓁, _}
+cmul_split_f64_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.out_r.old ≡ length now.args.out_r.old)
+    × (length now.out_i.old ≡ length now.args.out_i.old)
+    × ((k : ℕ) → k < now.i →
+        (canonicalize (get_or now.out_r.old k canonical_nan),
+         canonicalize (get_or now.out_i.old k canonical_nan))
+        ≡ cmul64
+            (get_or now.ar.now k canonical_nan) (get_or now.ai.now k canonical_nan)
+            (get_or now.br.now k canonical_nan) (get_or now.bi.now k canonical_nan));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_radix2_bfly_f64_base {𝓁} : fft_radix2_bfly_f64_base-given {𝓁, _}
+fft_radix2_bfly_f64_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.ur.old ≡ length now.args.ur.old)
+    × (length now.ui.old ≡ length now.args.ui.old)
+    × (length now.vr.old ≡ length now.args.vr.old)
+    × (length now.vi.old ≡ length now.args.vi.old)
+    × ((k : ℕ) → k < now.i →
+        (canonicalize (get_or now.ur.old k canonical_nan),
+         canonicalize (get_or now.ui.old k canonical_nan),
+         canonicalize (get_or now.vr.old k canonical_nan),
+         canonicalize (get_or now.vi.old k canonical_nan))
+        ≡ bfly_step64
+            (get_or now.args.ur.old k canonical_nan) (get_or now.args.ui.old k canonical_nan)
+            (get_or now.args.vr.old k canonical_nan) (get_or now.args.vi.old k canonical_nan)
+            (get_or now.wr.now k canonical_nan) (get_or now.wi.now k canonical_nan))
+    × ((k : ℕ) → now.i ≤ k → k < now.n →
+        (get_or now.ur.old k canonical_nan ≡ get_or now.args.ur.old k canonical_nan)
+        × (get_or now.ui.old k canonical_nan ≡ get_or now.args.ui.old k canonical_nan)
+        × (get_or now.vr.old k canonical_nan ≡ get_or now.args.vr.old k canonical_nan)
+        × (get_or now.vi.old k canonical_nan ≡ get_or now.args.vi.old k canonical_nan));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub correlate1d_sym_f64_base {𝓁} : correlate1d_sym_f64_base-given {𝓁, _}
+correlate1d_sym_f64_base = record {
+  loop-j = λ now.
+    (now.j ≤ now.n_out)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.j →
+        canonicalize (get_or now.out.old k canonical_nan)
+        ≡ corr1d_sym_acc64 now.x.now now.w_center now.w_half.now now.r k now.r);
+  loop-j-measure = λ now. now.n_out - now.j;
+  loop-k = λ now.
+    (now.k ≤ now.r)
+    × (canonicalize now.acc
+        ≡ corr1d_sym_acc64 now.x.now now.w_center now.w_half.now now.r now.j now.k);
+  loop-k-measure = λ now. now.r - now.k;
+}
+
+abbrev pub spline_causal_f64_base {𝓁} : spline_causal_f64_base-given {𝓁, _}
+spline_causal_f64_base = record {
+  loop-i = λ now.
+    (now.i < now.n)
+    × (length now.data.old ≡ length now.args.data.old)
+    × (canonicalize now.prev ≡ spline_causal64 now.pole now.args.data.old now.i)
+    × ((k : ℕ) → k ≤ now.i →
+        canonicalize (get_or now.data.old k canonical_nan)
+        ≡ spline_causal64 now.pole now.args.data.old k)
+    × ((k : ℕ) → now.i < k → k < now.n →
+        get_or now.data.old k canonical_nan ≡ get_or now.args.data.old k canonical_nan);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub spline_anticausal_f64_base {𝓁} : spline_anticausal_f64_base-given {𝓁, _}
+spline_anticausal_f64_base = record {
+  loop-t = λ now.
+    (now.t < now.n)
+    × (length now.data.old ≡ length now.args.data.old)
+    × (canonicalize now.next ≡ spline_anticausal64 now.pole now.args.data.old now.n now.t)
+    × ((k : ℕ) → k ≤ now.t →
+        canonicalize (get_or now.data.old (now.last - k) canonical_nan)
+        ≡ spline_anticausal64 now.pole now.args.data.old now.n k)
+    × ((k : ℕ) → k < now.last - now.t →
+        get_or now.data.old k canonical_nan ≡ get_or now.args.data.old k canonical_nan);
+  loop-t-measure = λ now. now.n - now.t;
+}
+
+abbrev pub horner_cubic_f64_base {𝓁} : horner_cubic_f64_base-given {𝓁, _}
+horner_cubic_f64_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.i →
+        canonicalize (get_or now.out.old k canonical_nan)
+        ≡ horner_cubic64
+            (get_or now.c0.now k canonical_nan) (get_or now.c1.now k canonical_nan)
+            (get_or now.c2.now k canonical_nan) (get_or now.c3.now k canonical_nan)
+            (get_or now.t.now k canonical_nan));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_stockham_radix4_group_f64_base {𝓁} : fft_stockham_radix4_group_f64_base-given {𝓁, _}
+fft_stockham_radix4_group_f64_base = record {
+  loop-j = λ now.
+    (now.j ≤ now.m)
+    × (length now.out_r.old ≡ 4 * now.m)
+    × (length now.out_i.old ≡ 4 * now.m)
+    × ((k : ℕ) → k < now.j →
+        ( canonicalize (get_or now.out_r.old k canonical_nan)
+        , canonicalize (get_or now.out_i.old k canonical_nan)
+        , canonicalize (get_or now.out_r.old (now.m + k) canonical_nan)
+        , canonicalize (get_or now.out_i.old (now.m + k) canonical_nan)
+        , canonicalize (get_or now.out_r.old (2 * now.m + k) canonical_nan)
+        , canonicalize (get_or now.out_i.old (2 * now.m + k) canonical_nan)
+        , canonicalize (get_or now.out_r.old (3 * now.m + k) canonical_nan)
+        , canonicalize (get_or now.out_i.old (3 * now.m + k) canonical_nan) )
+        ≡ radix4_group_elem64 now.in_r.now now.in_i.now now.wr.now now.wi.now now.m now.qm k now.s now.ns);
+  loop-j-measure = λ now. now.m - now.j;
+}
+
+abbrev pub fft_stockham_radix8_group_f64_base {𝓁} : fft_stockham_radix8_group_f64_base-given {𝓁, _}
+fft_stockham_radix8_group_f64_base = record {
+  loop-j = λ now.
+    (now.j ≤ now.m)
+    × (length now.out_r.old ≡ 8 * now.m)
+    × (length now.out_i.old ≡ 8 * now.m)
+    × ((k : ℕ) → k < now.j →
+        ( ( canonicalize (get_or now.out_r.old k canonical_nan)
+          , canonicalize (get_or now.out_i.old k canonical_nan)
+          , canonicalize (get_or now.out_r.old (now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_i.old (now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_r.old (2 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_i.old (2 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_r.old (3 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_i.old (3 * now.m + k) canonical_nan) )
+        , ( canonicalize (get_or now.out_r.old (4 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_i.old (4 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_r.old (5 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_i.old (5 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_r.old (6 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_i.old (6 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_r.old (7 * now.m + k) canonical_nan)
+          , canonicalize (get_or now.out_i.old (7 * now.m + k) canonical_nan) ) )
+        ≡ radix8_group_elem64 now.in_r.now now.in_i.now now.wr.now now.wi.now now.m now.qm k now.s now.ns now.c8);
+  loop-j-measure = λ now. now.m - now.j;
+}

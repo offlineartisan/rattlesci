@@ -19,6 +19,10 @@ path = "scipy._lib"
 depends_on = ["scipy", "scipy._external"]
 
 [[modules]]
+path = "scipy._rattle"
+depends_on = []
+
+[[modules]]
 path = "scipy.cluster"
 depends_on = ["scipy._lib", "scipy.cluster.hierarchy", "scipy.cluster.vq"]
 
@@ -44,7 +48,7 @@ depends_on = ["scipy._lib", "scipy._external"]
 
 [[modules]]
 path = "scipy.fft"
-depends_on = ["scipy._lib", "scipy.special"]
+depends_on = ["scipy._lib", "scipy._rattle", "scipy.special"]
 
 [[modules]]
 path = "scipy.fftpack"
@@ -56,7 +60,7 @@ depends_on = ["scipy._lib", "scipy.interpolate", "scipy.linalg", "scipy.optimize
 
 [[modules]]
 path = "scipy.interpolate"
-depends_on = ["scipy", "scipy._lib", "scipy.linalg", "scipy.linalg.lapack", "scipy.optimize", "scipy.sparse", "scipy.sparse.linalg", "scipy.spatial", "scipy.spatial.distance", "scipy.special", "scipy._external"]
+depends_on = ["scipy", "scipy._lib", "scipy._rattle", "scipy.linalg", "scipy.linalg.lapack", "scipy.optimize", "scipy.sparse", "scipy.sparse.linalg", "scipy.spatial", "scipy.spatial.distance", "scipy.special", "scipy._external"]
 
 [[modules]]
 path = "scipy.io"
@@ -96,7 +100,7 @@ depends_on = []
 
 [[modules]]
 path = "scipy.ndimage"
-depends_on = ["scipy._lib", "scipy.special", "scipy._external"]
+depends_on = ["scipy._lib", "scipy._rattle", "scipy.special", "scipy._external"]
 
 [[modules]]
 path = "scipy.odr"
@@ -112,11 +116,11 @@ depends_on = ["scipy.optimize"]
 
 [[modules]]
 path = "scipy.signal"
-depends_on = ["scipy._lib", "scipy.fft", "scipy.interpolate", "scipy.linalg", "scipy.linalg.lapack", "scipy.ndimage", "scipy.optimize", "scipy.signal.windows", "scipy.spatial", "scipy.special", "scipy.stats", "scipy._external"]
+depends_on = ["scipy._lib", "scipy._rattle", "scipy.fft", "scipy.interpolate", "scipy.linalg", "scipy.linalg.lapack", "scipy.ndimage", "scipy.optimize", "scipy.signal.windows", "scipy.spatial", "scipy.special", "scipy.stats", "scipy._external"]
 
 [[modules]]
 path = "scipy.signal.windows"
-depends_on = ["scipy._lib", "scipy.fft", "scipy.linalg", "scipy.special", "scipy._external"]
+depends_on = ["scipy._lib", "scipy._rattle", "scipy.fft", "scipy.linalg", "scipy.special", "scipy._external"]
 
 [[modules]]
 path = "scipy.sparse"

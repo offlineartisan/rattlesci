@@ -1,0 +1,1116 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting verified baseline and AVX2-optimized `rattle-signal` kernels.
+
+// ============================================================================
+// Baseline exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_section_f32_base(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_base::sos_section_f32_base(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_section_f64_base(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_base::sos_section_f64_base(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_f32_base(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_base::lfilter_biquad_f32_base(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_f64_base(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_base::lfilter_biquad_f64_base(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fir_row_accum_f32_base(x: &[f32], h: &[f32], out: &mut [f32])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_base::fir_row_accum_f32_base(x, h, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fir_row_accum_f64_base(x: &[f64], h: &[f64], out: &mut [f64])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_base::fir_row_accum_f64_base(x, h, out);
+}
+
+// ============================================================================
+// Optimized AVX2 exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_section_f32_opt(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_section_f32_opt(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_section_f64_opt(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_section_f64_opt(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_section_bank8_f32_opt(
+    coeffs: &[[f32; 8]; 5],
+    states: &mut [[f32; 8]; 2],
+    input: &[[f32; 8]],
+    output: &mut [[f32; 8]],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_section_bank8_f32_opt(coeffs, states, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_section_bank4_f64_opt(
+    coeffs: &[[f64; 4]; 5],
+    states: &mut [[f64; 4]; 2],
+    input: &[[f64; 4]],
+    output: &mut [[f64; 4]],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_section_bank4_f64_opt(coeffs, states, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_f32_opt(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::lfilter_biquad_f32_opt(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_f64_opt(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::lfilter_biquad_f64_opt(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_bank8_f32_opt(
+    coeffs: &[[f32; 8]; 5],
+    states: &mut [[f32; 8]; 2],
+    input: &[[f32; 8]],
+    output: &mut [[f32; 8]],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::lfilter_biquad_bank8_f32_opt(coeffs, states, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_bank4_f64_opt(
+    coeffs: &[[f64; 4]; 5],
+    states: &mut [[f64; 4]; 2],
+    input: &[[f64; 4]],
+    output: &mut [[f64; 4]],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::lfilter_biquad_bank4_f64_opt(coeffs, states, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fir_row_accum_f32_opt(x: &[f32], h: &[f32], out: &mut [f32])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::fir_row_accum_f32_opt(x, h, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fir_row_accum_f64_opt(x: &[f64], h: &[f64], out: &mut [f64])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::fir_row_accum_f64_opt(x, h, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_cascade2_f64_opt(
+    coeffs: &[f64; 10],
+    state: &mut [f64; 4],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_cascade2_f64_opt(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_cascade4_f64_opt(
+    coeffs: &[f64; 20],
+    state: &mut [f64; 8],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_cascade4_f64_opt(coeffs, state, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_cascade2_bank8_f32_opt(
+    coeffs: &[f32; 10],
+    states: &mut [[f32; 8]; 4],
+    input: &[[f32; 8]],
+    output: &mut [[f32; 8]],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_cascade2_bank8_f32_opt(coeffs, states, input, output);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_cascade2_bank4_f64_opt(
+    coeffs: &[f64; 10],
+    states: &mut [[f64; 4]; 4],
+    input: &[[f64; 4]],
+    output: &mut [[f64; 4]],
+)
+    ensures { length output.new ≡ length output.old }
+{
+    rattle_signal_opt::sos_cascade2_bank4_f64_opt(coeffs, states, input, output);
+}
+
+// ============================================================================
+// Section 2 Exports: ndimage, fft, interpolate (base & AVX2 opt)
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_cmul_split_f64_base(
+    ar: &[f64],
+    ai: &[f64],
+    br: &[f64],
+    bi: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length ar.now ≡ length out_r.old }
+    requires { length ai.now ≡ length out_r.old }
+    requires { length br.now ≡ length out_r.old }
+    requires { length bi.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures { length out_r.new ≡ length out_r.old }
+    ensures { length out_i.new ≡ length out_i.old }
+{
+    rattle_signal_base::cmul_split_f64_base(ar, ai, br, bi, out_r, out_i);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_cmul_split_f64_opt(
+    ar: &[f64],
+    ai: &[f64],
+    br: &[f64],
+    bi: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length ar.now ≡ length out_r.old }
+    requires { length ai.now ≡ length out_r.old }
+    requires { length br.now ≡ length out_r.old }
+    requires { length bi.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures { length out_r.new ≡ length out_r.old }
+    ensures { length out_i.new ≡ length out_i.old }
+{
+    rattle_signal_opt::cmul_split_f64_opt(ar, ai, br, bi, out_r, out_i);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_radix2_bfly_f64_base(
+    ur: &mut [f64],
+    ui: &mut [f64],
+    vr: &mut [f64],
+    vi: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+)
+    requires { length ui.old ≡ length ur.old }
+    requires { length vr.old ≡ length ur.old }
+    requires { length vi.old ≡ length ur.old }
+    requires { length wr.now ≡ length ur.old }
+    requires { length wi.now ≡ length ur.old }
+    ensures { length ur.new ≡ length ur.old }
+    ensures { length ui.new ≡ length ui.old }
+    ensures { length vr.new ≡ length vr.old }
+    ensures { length vi.new ≡ length vi.old }
+{
+    rattle_signal_base::fft_radix2_bfly_f64_base(ur, ui, vr, vi, wr, wi);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_radix2_bfly_f64_opt(
+    ur: &mut [f64],
+    ui: &mut [f64],
+    vr: &mut [f64],
+    vi: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+)
+    requires { length ui.old ≡ length ur.old }
+    requires { length vr.old ≡ length ur.old }
+    requires { length vi.old ≡ length ur.old }
+    requires { length wr.now ≡ length ur.old }
+    requires { length wi.now ≡ length ur.old }
+    ensures { length ur.new ≡ length ur.old }
+    ensures { length ui.new ≡ length ui.old }
+    ensures { length vr.new ≡ length vr.old }
+    ensures { length vi.new ≡ length vi.old }
+{
+    rattle_signal_opt::fft_radix2_bfly_f64_opt(ur, ui, vr, vi, wr, wi);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_correlate1d_sym_f64_base(
+    x: &[f64],
+    w_center: f64,
+    w_half: &[f64],
+    out: &mut [f64],
+)
+    requires { length out.old + length w_half.now + length w_half.now ≤ length x.now }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_base::correlate1d_sym_f64_base(x, w_center, w_half, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_correlate1d_sym_f64_opt(
+    x: &[f64],
+    w_center: f64,
+    w_half: &[f64],
+    out: &mut [f64],
+)
+    requires { length out.old + length w_half.now + length w_half.now ≤ length x.now }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::correlate1d_sym_f64_opt(x, w_center, w_half, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_spline_causal_f64_base(pole: f64, data: &mut [f64])
+    ensures { length data.new ≡ length data.old }
+{
+    rattle_signal_base::spline_causal_f64_base(pole, data);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_spline_anticausal_f64_base(pole: f64, data: &mut [f64])
+    ensures { length data.new ≡ length data.old }
+{
+    rattle_signal_base::spline_anticausal_f64_base(pole, data);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_spline_causal_bank4_f64_opt(pole: f64, data: &mut [[f64; 4]])
+    ensures { length data.new ≡ length data.old }
+{
+    rattle_signal_opt::spline_causal_bank4_f64_opt(pole, data);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_spline_anticausal_bank4_f64_opt(pole: f64, data: &mut [[f64; 4]])
+    ensures { length data.new ≡ length data.old }
+{
+    rattle_signal_opt::spline_anticausal_bank4_f64_opt(pole, data);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_horner_cubic_f64_base(
+    c0: &[f64],
+    c1: &[f64],
+    c2: &[f64],
+    c3: &[f64],
+    t: &[f64],
+    out: &mut [f64],
+)
+    requires { length c0.now ≡ length out.old }
+    requires { length c1.now ≡ length out.old }
+    requires { length c2.now ≡ length out.old }
+    requires { length c3.now ≡ length out.old }
+    requires { length t.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_base::horner_cubic_f64_base(c0, c1, c2, c3, t, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_horner_cubic_f64_opt(
+    c0: &[f64],
+    c1: &[f64],
+    c2: &[f64],
+    c3: &[f64],
+    t: &[f64],
+    out: &mut [f64],
+)
+    requires { length c0.now ≡ length out.old }
+    requires { length c1.now ≡ length out.old }
+    requires { length c2.now ≡ length out.old }
+    requires { length c3.now ≡ length out.old }
+    requires { length t.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::horner_cubic_f64_opt(c0, c1, c2, c3, t, out);
+}
+
+// ============================================================================
+// Stockham mixed radix-4 / radix-8 FFT exports (base & AVX2 opt)
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix4_group_f64_base(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+)
+    requires { m ≤ qm }
+    requires { 3 * qm + m ≤ length in_r.now }
+    requires { 3 * qm + m ≤ length in_i.now }
+    requires { length out_r.old ≡ 4 * m }
+    requires { length out_i.old ≡ 4 * m }
+    requires { length wr.now ≡ 3 * m }
+    requires { length wi.now ≡ 3 * m }
+    ensures { length out_r.new ≡ 4 * m }
+    ensures { length out_i.new ≡ 4 * m }
+{
+    rattle_signal_base::fft_stockham_radix4_group_f64_base(
+        in_r, in_i, out_r, out_i, wr, wi, m, qm, s, ns,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix4_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 3 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 3 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 16 * m4 }
+    requires { length out_i.old ≡ 16 * m4 }
+    requires { length wr.now ≡ 12 * m4 }
+    requires { length wi.now ≡ 12 * m4 }
+    ensures { length out_r.new ≡ 16 * m4 }
+    ensures { length out_i.new ≡ 16 * m4 }
+{
+    rattle_signal_opt::fft_stockham_radix4_group_f64_opt(
+        in_r, in_i, out_r, out_i, wr, wi, m4, qm, s, ns,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix8_group_f64_base(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+    c8: f64,
+)
+    requires { m ≤ qm }
+    requires { 7 * qm + m ≤ length in_r.now }
+    requires { 7 * qm + m ≤ length in_i.now }
+    requires { length out_r.old ≡ 8 * m }
+    requires { length out_i.old ≡ 8 * m }
+    requires { length wr.now ≡ 7 * m }
+    requires { length wi.now ≡ 7 * m }
+    ensures { length out_r.new ≡ 8 * m }
+    ensures { length out_i.new ≡ 8 * m }
+{
+    rattle_signal_base::fft_stockham_radix8_group_f64_base(
+        in_r, in_i, out_r, out_i, wr, wi, m, qm, s, ns, c8,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix8_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+    c8: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 7 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 7 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 32 * m4 }
+    requires { length out_i.old ≡ 32 * m4 }
+    requires { length wr.now ≡ 28 * m4 }
+    requires { length wi.now ≡ 28 * m4 }
+    ensures { length out_r.new ≡ 32 * m4 }
+    ensures { length out_i.new ≡ 32 * m4 }
+{
+    rattle_signal_opt::fft_stockham_radix8_group_f64_opt(
+        in_r, in_i, out_r, out_i, wr, wi, m4, qm, s, ns, c8,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix8_m1_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    q4: usize,
+    s: f64,
+    ns: f64,
+    c8: f64,
+)
+    requires { 32 * q4 ≤ length in_r.now }
+    requires { 32 * q4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 32 * q4 }
+    requires { length out_i.old ≡ 32 * q4 }
+    ensures { length out_r.new ≡ 32 * q4 }
+    ensures { length out_i.new ≡ 32 * q4 }
+{
+    rattle_signal_opt::fft_stockham_radix8_m1_f64_opt(in_r, in_i, out_r, out_i, q4, s, ns, c8);
+}
+
+// ============================================================================
+// Multi-stream ILP-saturated IIR exports (SOS, lfilter, B-spline)
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_cascade2_bank4x2_f64_opt(
+    coeffs: &[f64; 10],
+    states_a: &mut [[f64; 4]; 4],
+    states_b: &mut [[f64; 4]; 4],
+    in_a: &[[f64; 4]],
+    in_b: &[[f64; 4]],
+    out_a: &mut [[f64; 4]],
+    out_b: &mut [[f64; 4]],
+)
+    requires { length in_b.now ≡ length in_a.now }
+    requires { length out_a.old ≡ length in_a.now }
+    requires { length out_b.old ≡ length in_a.now }
+    ensures { length out_a.new ≡ length in_a.now }
+    ensures { length out_b.new ≡ length in_a.now }
+{
+    rattle_signal_opt::sos_cascade2_bank4x2_f64_opt(
+        coeffs, states_a, states_b, in_a, in_b, out_a, out_b,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sos_cascade2_bank8x2_f32_opt(
+    coeffs: &[f32; 10],
+    states_a: &mut [[f32; 8]; 4],
+    states_b: &mut [[f32; 8]; 4],
+    in_a: &[[f32; 8]],
+    in_b: &[[f32; 8]],
+    out_a: &mut [[f32; 8]],
+    out_b: &mut [[f32; 8]],
+)
+    requires { length in_b.now ≡ length in_a.now }
+    requires { length out_a.old ≡ length in_a.now }
+    requires { length out_b.old ≡ length in_a.now }
+    ensures { length out_a.new ≡ length in_a.now }
+    ensures { length out_b.new ≡ length in_a.now }
+{
+    rattle_signal_opt::sos_cascade2_bank8x2_f32_opt(
+        coeffs, states_a, states_b, in_a, in_b, out_a, out_b,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_bank4x4_f64_opt(
+    coeffs: &[f64; 5],
+    st0: &mut [[f64; 4]; 2],
+    st1: &mut [[f64; 4]; 2],
+    st2: &mut [[f64; 4]; 2],
+    st3: &mut [[f64; 4]; 2],
+    in0: &[[f64; 4]],
+    in1: &[[f64; 4]],
+    in2: &[[f64; 4]],
+    in3: &[[f64; 4]],
+    out0: &mut [[f64; 4]],
+    out1: &mut [[f64; 4]],
+    out2: &mut [[f64; 4]],
+    out3: &mut [[f64; 4]],
+)
+    requires { length in1.now ≡ length in0.now }
+    requires { length in2.now ≡ length in0.now }
+    requires { length in3.now ≡ length in0.now }
+    requires { length out0.old ≡ length in0.now }
+    requires { length out1.old ≡ length in0.now }
+    requires { length out2.old ≡ length in0.now }
+    requires { length out3.old ≡ length in0.now }
+    ensures { length out0.new ≡ length in0.now }
+    ensures { length out1.new ≡ length in0.now }
+    ensures { length out2.new ≡ length in0.now }
+    ensures { length out3.new ≡ length in0.now }
+{
+    rattle_signal_opt::lfilter_biquad_bank4x4_f64_opt(
+        coeffs, st0, st1, st2, st3, in0, in1, in2, in3, out0, out1, out2, out3,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lfilter_biquad_bank8x4_f32_opt(
+    coeffs: &[f32; 5],
+    st0: &mut [[f32; 8]; 2],
+    st1: &mut [[f32; 8]; 2],
+    st2: &mut [[f32; 8]; 2],
+    st3: &mut [[f32; 8]; 2],
+    in0: &[[f32; 8]],
+    in1: &[[f32; 8]],
+    in2: &[[f32; 8]],
+    in3: &[[f32; 8]],
+    out0: &mut [[f32; 8]],
+    out1: &mut [[f32; 8]],
+    out2: &mut [[f32; 8]],
+    out3: &mut [[f32; 8]],
+)
+    requires { length in1.now ≡ length in0.now }
+    requires { length in2.now ≡ length in0.now }
+    requires { length in3.now ≡ length in0.now }
+    requires { length out0.old ≡ length in0.now }
+    requires { length out1.old ≡ length in0.now }
+    requires { length out2.old ≡ length in0.now }
+    requires { length out3.old ≡ length in0.now }
+    ensures { length out0.new ≡ length in0.now }
+    ensures { length out1.new ≡ length in0.now }
+    ensures { length out2.new ≡ length in0.now }
+    ensures { length out3.new ≡ length in0.now }
+{
+    rattle_signal_opt::lfilter_biquad_bank8x4_f32_opt(
+        coeffs, st0, st1, st2, st3, in0, in1, in2, in3, out0, out1, out2, out3,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_spline_causal_bank4x4_f64_opt(
+    pole: f64,
+    d0: &mut [[f64; 4]],
+    d1: &mut [[f64; 4]],
+    d2: &mut [[f64; 4]],
+    d3: &mut [[f64; 4]],
+)
+    requires { length d1.old ≡ length d0.old }
+    requires { length d2.old ≡ length d0.old }
+    requires { length d3.old ≡ length d0.old }
+    ensures { length d0.new ≡ length d0.old }
+    ensures { length d1.new ≡ length d0.old }
+    ensures { length d2.new ≡ length d0.old }
+    ensures { length d3.new ≡ length d0.old }
+{
+    rattle_signal_opt::spline_causal_bank4x4_f64_opt(pole, d0, d1, d2, d3);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_spline_anticausal_bank4x4_f64_opt(
+    pole: f64,
+    d0: &mut [[f64; 4]],
+    d1: &mut [[f64; 4]],
+    d2: &mut [[f64; 4]],
+    d3: &mut [[f64; 4]],
+)
+    requires { length d1.old ≡ length d0.old }
+    requires { length d2.old ≡ length d0.old }
+    requires { length d3.old ≡ length d0.old }
+    ensures { length d0.new ≡ length d0.old }
+    ensures { length d1.new ≡ length d0.old }
+    ensures { length d2.new ≡ length d0.old }
+    ensures { length d3.new ≡ length d0.old }
+{
+    rattle_signal_opt::spline_anticausal_bank4x4_f64_opt(pole, d0, d1, d2, d3);
+}
+
+// ============================================================================
+// Wave 3: Transpose-free 2D filter exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sym_pair_mac_f64_opt(a: &[f64], b: &[f64], w: f64, out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::sym_pair_mac_f64_opt(a, b, w, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_uniform_col_step_f64_opt(
+    acc: &mut [f64],
+    add_row: &[f64],
+    sub_row: &[f64],
+    inv_size: f64,
+    out: &mut [f64],
+)
+    requires { length add_row.now ≡ length acc.old }
+    requires { length sub_row.now ≡ length acc.old }
+    requires { length out.old ≡ length acc.old }
+    ensures { length acc.new ≡ length acc.old }
+    ensures { length out.new ≡ length acc.old }
+{
+    rattle_signal_opt::uniform_col_step_f64_opt(acc, add_row, sub_row, inv_size, out);
+}
+
+// ============================================================================
+// Wave 4: Fused Fourier shift row & constant-coeff cubic Horner exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fourier_shift_row_f64_opt(
+    re: &[f64],
+    im: &[f64],
+    cos_c: &[f64],
+    sin_c: &[f64],
+    cr: f64,
+    sr: f64,
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length re.now ≡ length out_r.old }
+    requires { length im.now ≡ length out_r.old }
+    requires { length cos_c.now ≡ length out_r.old }
+    requires { length sin_c.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures { length out_r.new ≡ length out_r.old }
+    ensures { length out_i.new ≡ length out_i.old }
+{
+    rattle_signal_opt::fourier_shift_row_f64_opt(re, im, cos_c, sin_c, cr, sr, out_r, out_i);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_horner_cubic_const_f64_opt(
+    c0: f64,
+    c1: f64,
+    c2: f64,
+    c3: f64,
+    x0: f64,
+    xq: &[f64],
+    out: &mut [f64],
+)
+    requires { length xq.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::horner_cubic_const_f64_opt(c0, c1, c2, c3, x0, xq, out);
+}
+
+// ============================================================================
+// Wave 5 (Section 3): Windowing, PSD/CSD accumulation, and Lomb-Scargle exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_window_mul_f64_opt(x: &[f64], w: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    requires { length w.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::window_mul_f64_opt(x, w, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_window_sub_mul_f64_opt(x: &[f64], mean: f64, w: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    requires { length w.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::window_sub_mul_f64_opt(x, mean, w, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_psd_accum_f64_opt(re: &[f64], im: &[f64], acc: &mut [f64])
+    requires { length re.now ≡ length acc.old }
+    requires { length im.now ≡ length acc.old }
+    ensures { length acc.new ≡ length acc.old }
+{
+    rattle_signal_opt::psd_accum_f64_opt(re, im, acc);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_csd_accum_f64_opt(
+    xr: &[f64],
+    xi: &[f64],
+    yr: &[f64],
+    yi: &[f64],
+    acc_r: &mut [f64],
+    acc_i: &mut [f64],
+)
+    requires { length xr.now ≡ length acc_r.old }
+    requires { length xi.now ≡ length acc_r.old }
+    requires { length yr.now ≡ length acc_r.old }
+    requires { length yi.now ≡ length acc_r.old }
+    requires { length acc_i.old ≡ length acc_r.old }
+    ensures { length acc_r.new ≡ length acc_r.old }
+    ensures { length acc_i.new ≡ length acc_i.old }
+{
+    rattle_signal_opt::csd_accum_f64_opt(xr, xi, yr, yi, acc_r, acc_i);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_lombscargle_step_f64_opt(
+    y: &[[f64; 4]],
+    c_in: &[[f64; 4]],
+    s_in: &[[f64; 4]],
+    dc: &[[f64; 4]],
+    ds: &[[f64; 4]],
+    c_out: &mut [[f64; 4]],
+    s_out: &mut [[f64; 4]],
+    acc: &mut [[f64; 4]; 4],
+)
+    requires { length c_in.now ≡ length y.now }
+    requires { length s_in.now ≡ length y.now }
+    requires { length dc.now ≡ length y.now }
+    requires { length ds.now ≡ length y.now }
+    requires { length c_out.old ≡ length y.now }
+    requires { length s_out.old ≡ length y.now }
+    ensures { length c_out.new ≡ length y.now }
+    ensures { length s_out.new ≡ length y.now }
+{
+    rattle_signal_opt::lombscargle_step_f64_opt(y, c_in, s_in, dc, ds, c_out, s_out, acc);
+}
+
+// ============================================================================
+// Wave 6 (Section 4): Stockham mixed-radix 3 & 5 AVX2 exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix3_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    c3: f64,
+    s3: f64,
+    ns3: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 2 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 2 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 12 * m4 }
+    requires { length out_i.old ≡ 12 * m4 }
+    requires { length wr.now ≡ 8 * m4 }
+    requires { length wi.now ≡ 8 * m4 }
+    ensures { length out_r.new ≡ 12 * m4 }
+    ensures { length out_i.new ≡ 12 * m4 }
+{
+    rattle_signal_opt::fft_stockham_radix3_group_f64_opt(
+        in_r, in_i, out_r, out_i, wr, wi, m4, qm, c3, s3, ns3,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix5_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    c51: f64,
+    c52: f64,
+    s51: f64,
+    ns51: f64,
+    s52: f64,
+    ns52: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 4 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 4 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 20 * m4 }
+    requires { length out_i.old ≡ 20 * m4 }
+    requires { length wr.now ≡ 16 * m4 }
+    requires { length wi.now ≡ 16 * m4 }
+    ensures { length out_r.new ≡ 20 * m4 }
+    ensures { length out_i.new ≡ 20 * m4 }
+{
+    rattle_signal_opt::fft_stockham_radix5_group_f64_opt(
+        in_r, in_i, out_r, out_i, wr, wi, m4, qm, c51, c52, s51, ns51, s52, ns52,
+    );
+}
+
+// ============================================================================
+// Wave 7: slice arithmetic, antisymmetric correlation & complex Horner AVX2 exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_add_slice_f64_opt(x: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::add_slice_f64_opt(x, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sub_slice_f64_opt(a: &[f64], b: &[f64], out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::sub_slice_f64_opt(a, b, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_scale_complex_real_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    s: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length in_r.now ≡ length out_r.old }
+    requires { length in_i.now ≡ length out_r.old }
+    requires { length s.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures { length out_r.new ≡ length out_r.old }
+    ensures { length out_i.new ≡ length out_i.old }
+{
+    rattle_signal_opt::scale_complex_real_f64_opt(in_r, in_i, s, out_r, out_i);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_correlate1d_antisym_f64_opt(x: &[f64], w_half: &[f64], out: &mut [f64])
+    requires { length out.old + length w_half.now + length w_half.now ≤ length x.now }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::correlate1d_antisym_f64_opt(x, w_half, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_gradmag_sq_accum_f64_opt(g: &[f64], acc: &mut [f64])
+    requires { length g.now ≡ length acc.old }
+    ensures { length acc.new ≡ length acc.old }
+{
+    rattle_signal_opt::gradmag_sq_accum_f64_opt(g, acc);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_horner_complex_step_f64_opt(
+    ar: &mut [f64],
+    ai: &mut [f64],
+    zr: &[f64],
+    zi: &[f64],
+    cr: f64,
+    ci: f64,
+)
+    requires { length ai.old ≡ length ar.old }
+    requires { length zr.now ≡ length ar.old }
+    requires { length zi.now ≡ length ar.old }
+    ensures { length ar.new ≡ length ar.old }
+    ensures { length ai.new ≡ length ai.old }
+{
+    rattle_signal_opt::horner_complex_step_f64_opt(ar, ai, zr, zi, cr, ci);
+}
+
+// ============================================================================
+// Wave 8: Stockham radix-7, window overlap-add, ZPK root-product, min/max slice,
+// trilinear interpolation & squared-distance accumulation AVX2 exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fft_stockham_radix7_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    c71: f64,
+    c72: f64,
+    c73: f64,
+    s71: f64,
+    ns71: f64,
+    s72: f64,
+    ns72: f64,
+    s73: f64,
+    ns73: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 6 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 6 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 28 * m4 }
+    requires { length out_i.old ≡ 28 * m4 }
+    requires { length wr.now ≡ 24 * m4 }
+    requires { length wi.now ≡ 24 * m4 }
+    ensures { length out_r.new ≡ 28 * m4 }
+    ensures { length out_i.new ≡ 28 * m4 }
+{
+    rattle_signal_opt::fft_stockham_radix7_group_f64_opt(
+        in_r, in_i, out_r, out_i, wr, wi, m4, qm,
+        c71, c72, c73, s71, ns71, s72, ns72, s73, ns73,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_window_accum_f64_opt(x: &[f64], w: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    requires { length w.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::window_accum_f64_opt(x, w, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_poly_root_mul_step_f64_opt(
+    ar: &mut [f64],
+    ai: &mut [f64],
+    zr: &[f64],
+    zi: &[f64],
+    rr: f64,
+    ri: f64,
+)
+    requires { length ai.old ≡ length ar.old }
+    requires { length zr.now ≡ length ar.old }
+    requires { length zi.now ≡ length ar.old }
+    ensures { length ar.new ≡ length ar.old }
+    ensures { length ai.new ≡ length ai.old }
+{
+    rattle_signal_opt::poly_root_mul_step_f64_opt(ar, ai, zr, zi, rr, ri);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_min_slice_f64_opt(a: &[f64], b: &[f64], out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::min_slice_f64_opt(a, b, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_max_slice_f64_opt(a: &[f64], b: &[f64], out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::max_slice_f64_opt(a, b, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_trilinear_interp_f64_opt(
+    v000: &[f64],
+    v001: &[f64],
+    v010: &[f64],
+    v011: &[f64],
+    v100: &[f64],
+    v101: &[f64],
+    v110: &[f64],
+    v111: &[f64],
+    tx: &[f64],
+    ty: &[f64],
+    tz: &[f64],
+    out: &mut [f64],
+)
+    requires { length v000.now ≡ length out.old }
+    requires { length v001.now ≡ length out.old }
+    requires { length v010.now ≡ length out.old }
+    requires { length v011.now ≡ length out.old }
+    requires { length v100.now ≡ length out.old }
+    requires { length v101.now ≡ length out.old }
+    requires { length v110.now ≡ length out.old }
+    requires { length v111.now ≡ length out.old }
+    requires { length tx.now ≡ length out.old }
+    requires { length ty.now ≡ length out.old }
+    requires { length tz.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    rattle_signal_opt::trilinear_interp_f64_opt(
+        v000, v001, v010, v011, v100, v101, v110, v111, tx, ty, tz, out,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sqdist_accum_f64_opt(x: &[f64], c: f64, acc: &mut [f64])
+    requires { length x.now ≡ length acc.old }
+    ensures { length acc.new ≡ length acc.old }
+{
+    rattle_signal_opt::sqdist_accum_f64_opt(x, c, acc);
+}

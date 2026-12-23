@@ -1,0 +1,18 @@
+[workspace]
+members = ["capi"]
+
+[package]
+name = "rattle-signal"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "Standalone zero-dependency Rust alternative to SciPy's hot scipy.signal DSP kernels"
+
+[features]
+default = []
+rattle = []
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"

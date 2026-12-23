@@ -1,0 +1,810 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified baseline DSP kernels for `rattle-signal` (Regime B, 0 ULP exact IEEE-754).
+//!
+//! Covers:
+//! - SciPy `_sosfilt.pyx` Transposed Direct Form II order (`dsp_core::biquad_df2t_ma_step32/64`).
+//! - SciPy `_lfilter.cc` Transposed Direct Form II biquad order (`dsp_core::biquad_df2t_step32/64`).
+//! - Left-to-right FIR row accumulation (`dsp_core::fir_mac32/64`) used by `upfirdn` and `convolve2d`.
+
+use dsp_core::{
+    add64, biquad_df2t_ma_step32, biquad_df2t_ma_step64, biquad_df2t_step32, biquad_df2t_step64,
+    cmul64, fir_mac32, fir_mac64, mul64, sub64,
+};
+
+ghost { from RattleIeee.Float use canonical_nan, canonicalize };
+ghost { from native.List use get_or };
+ghost { from std.Logic use ◌⊎◌ };
+
+// ============================================================================
+// Baseline SOS single-channel section blocks (`f32` & `f64`)
+// ============================================================================
+
+/// Single-channel SOS DF2T section (`f32`), 0 ULP exact to SciPy `_sosfilt.pyx`.
+pub fn sos_section_f32_base(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.sos_sample32
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.sos_run32
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut r1 = state[0];
+    let mut r2 = state[1];
+
+    let mut i: usize = 0;
+    while i < n {
+        let (y, nr1, nr2) = biquad_df2t_ma_step32(b0, b1, b2, a1, a2, input[i], r1, r2);
+        r1 = nr1;
+        r2 = nr2;
+        output[i] = y;
+        i += 1;
+    }
+    state[0] = r1;
+    state[1] = r2;
+}
+
+/// Single-channel SOS DF2T section (`f64`), 0 ULP exact to SciPy `_sosfilt.pyx`.
+pub fn sos_section_f64_base(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.sos_sample64
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.sos_run64
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut r1 = state[0];
+    let mut r2 = state[1];
+
+    let mut i: usize = 0;
+    while i < n {
+        let (y, nr1, nr2) = biquad_df2t_ma_step64(b0, b1, b2, a1, a2, input[i], r1, r2);
+        r1 = nr1;
+        r2 = nr2;
+        output[i] = y;
+        i += 1;
+    }
+    state[0] = r1;
+    state[1] = r2;
+}
+
+// ============================================================================
+// Baseline lfilter biquad blocks (`f32` & `f64`)
+// ============================================================================
+
+/// Single-channel lfilter DF2T biquad (`f32`), 0 ULP exact to SciPy `_lfilter.cc`.
+pub fn lfilter_biquad_f32_base(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.lfilt_sample32
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.lfilt_run32
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut s1 = state[0];
+    let mut s2 = state[1];
+
+    let mut i: usize = 0;
+    while i < n {
+        let (y, ns1, ns2) = biquad_df2t_step32(b0, b1, b2, a1, a2, input[i], s1, s2);
+        s1 = ns1;
+        s2 = ns2;
+        output[i] = y;
+        i += 1;
+    }
+    state[0] = s1;
+    state[1] = s2;
+}
+
+/// Single-channel lfilter DF2T biquad (`f64`), 0 ULP exact to SciPy `_lfilter.cc`.
+pub fn lfilter_biquad_f64_base(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.lfilt_sample64
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.lfilt_run64
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut s1 = state[0];
+    let mut s2 = state[1];
+
+    let mut i: usize = 0;
+    while i < n {
+        let (y, ns1, ns2) = biquad_df2t_step64(b0, b1, b2, a1, a2, input[i], s1, s2);
+        s1 = ns1;
+        s2 = ns2;
+        output[i] = y;
+        i += 1;
+    }
+    state[0] = s1;
+    state[1] = s2;
+}
+
+// ============================================================================
+// Baseline FIR row-accumulate kernels (`f32` & `f64`)
+// ============================================================================
+
+/// Scalar left-to-right FIR row accumulation (`f32`):
+///   `out[j] = out[j] + sum_{m=0}^{h.len()-1} x[j + m] * h[m]`
+pub fn fir_row_accum_f32_base(x: &[f32], h: &[f32], out: &mut [f32])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (j : ℕ) → j < length out.old →
+            canonicalize (get_or out.new j canonical_nan)
+            ≡ specs.fir_acc32 (get_or out.old j canonical_nan) x.now h.now j (length h.now)
+    }
+{
+    let n_out = out.len();
+    let n_h = h.len();
+    let mut j: usize = 0;
+    while j < n_out {
+        let mut acc = out[j];
+        let mut m: usize = 0;
+        while m < n_h {
+            acc = fir_mac32(acc, x[j + m], h[m]);
+            m += 1;
+        }
+        out[j] = acc;
+        j += 1;
+    }
+}
+
+/// Scalar left-to-right FIR row accumulation (`f64`):
+///   `out[j] = out[j] + sum_{m=0}^{h.len()-1} x[j + m] * h[m]`
+pub fn fir_row_accum_f64_base(x: &[f64], h: &[f64], out: &mut [f64])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (j : ℕ) → j < length out.old →
+            canonicalize (get_or out.new j canonical_nan)
+            ≡ specs.fir_acc64 (get_or out.old j canonical_nan) x.now h.now j (length h.now)
+    }
+{
+    let n_out = out.len();
+    let n_h = h.len();
+    let mut j: usize = 0;
+    while j < n_out {
+        let mut acc = out[j];
+        let mut m: usize = 0;
+        while m < n_h {
+            acc = fir_mac64(acc, x[j + m], h[m]);
+            m += 1;
+        }
+        out[j] = acc;
+        j += 1;
+    }
+}
+
+#[test]
+fn test_rattle_signal_base_smoke()
+    panics_only_if { ⊤ }
+{
+    let c32 = [1.0f32, 0.0, 0.0, 0.0, 0.0];
+    let mut st32 = [0.0f32; 2];
+    let inp32 = [1.0f32, -2.0, 3.5, 4.0];
+    let mut out32 = [0.0f32; 4];
+    sos_section_f32_base(&c32, &mut st32, &inp32, &mut out32);
+    assert!(out32[0] == 1.0 && out32[2] == 3.5);
+
+    let c64 = [1.0f64, 0.0, 0.0, 0.0, 0.0];
+    let mut st64 = [0.0f64; 2];
+    let inp64 = [1.0f64, -2.0, 3.5, 4.0];
+    let mut out64 = [0.0f64; 4];
+    sos_section_f64_base(&c64, &mut st64, &inp64, &mut out64);
+    assert!(out64[0] == 1.0 && out64[3] == 4.0);
+
+    let h64 = [1.0f64, 2.0];
+    let mut fout = [0.0f64; 3];
+    fir_row_accum_f64_base(&inp64, &h64, &mut fout);
+    assert!(fout[0] == -3.0 && fout[1] == 5.0);
+}
+
+// ============================================================================
+// Section 2 Baseline Kernels: ndimage, fft, interpolate (Regime B, 0 ULP)
+// ============================================================================
+
+/// Split-complex multiply (`f64`), 0 ULP exact to `dsp_core::cmul64` / `NI_FourierShift`.
+pub fn cmul_split_f64_base(
+    ar: &[f64],
+    ai: &[f64],
+    br: &[f64],
+    bi: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length ar.now ≡ length out_r.old }
+    requires { length ai.now ≡ length out_r.old }
+    requires { length br.now ≡ length out_r.old }
+    requires { length bi.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures out_r_len { length out_r.new ≡ length out_r.old }
+    ensures out_i_len { length out_i.new ≡ length out_i.old }
+    ensures elems {
+        (k : ℕ) → k < length out_r.old →
+            (canonicalize (get_or out_r.new k canonical_nan),
+             canonicalize (get_or out_i.new k canonical_nan))
+            ≡ specs.cmul64
+                (get_or ar.now k canonical_nan) (get_or ai.now k canonical_nan)
+                (get_or br.now k canonical_nan) (get_or bi.now k canonical_nan)
+    }
+{
+    let n = out_r.len();
+    let mut i: usize = 0;
+    while i < n {
+        let (re, im) = cmul64(ar[i], ai[i], br[i], bi[i]);
+        out_r[i] = re;
+        out_i[i] = im;
+        i += 1;
+    }
+}
+
+/// Cooley-Tukey radix-2 FFT butterfly stage (`f64`), 0 ULP exact.
+pub fn fft_radix2_bfly_f64_base(
+    ur: &mut [f64],
+    ui: &mut [f64],
+    vr: &mut [f64],
+    vi: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+)
+    requires { length ui.old ≡ length ur.old }
+    requires { length vr.old ≡ length ur.old }
+    requires { length vi.old ≡ length ur.old }
+    requires { length wr.now ≡ length ur.old }
+    requires { length wi.now ≡ length ur.old }
+    ensures ur_len { length ur.new ≡ length ur.old }
+    ensures ui_len { length ui.new ≡ length ui.old }
+    ensures vr_len { length vr.new ≡ length vr.old }
+    ensures vi_len { length vi.new ≡ length vi.old }
+    ensures elems {
+        (k : ℕ) → k < length ur.old →
+            (canonicalize (get_or ur.new k canonical_nan),
+             canonicalize (get_or ui.new k canonical_nan),
+             canonicalize (get_or vr.new k canonical_nan),
+             canonicalize (get_or vi.new k canonical_nan))
+            ≡ specs.bfly_step64
+                (get_or ur.old k canonical_nan) (get_or ui.old k canonical_nan)
+                (get_or vr.old k canonical_nan) (get_or vi.old k canonical_nan)
+                (get_or wr.now k canonical_nan) (get_or wi.now k canonical_nan)
+    }
+{
+    let n = ur.len();
+    let mut i: usize = 0;
+    while i < n {
+        let a_r = ur[i];
+        let a_i = ui[i];
+        let (tr, ti) = cmul64(vr[i], vi[i], wr[i], wi[i]);
+        ur[i] = add64(a_r, tr);
+        ui[i] = add64(a_i, ti);
+        vr[i] = sub64(a_r, tr);
+        vi[i] = sub64(a_i, ti);
+        i += 1;
+    }
+}
+
+/// Symmetric folded 1D correlation (`f64`), 0 ULP exact to SciPy `NI_Correlate1D` (`ni_filters.c:103-108`).
+pub fn correlate1d_sym_f64_base(x: &[f64], w_center: f64, w_half: &[f64], out: &mut [f64])
+    requires { length out.old + length w_half.now + length w_half.now ≤ length x.now }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (j : ℕ) → j < length out.old →
+            canonicalize (get_or out.new j canonical_nan)
+            ≡ specs.corr1d_sym_acc64 x.now w_center w_half.now (length w_half.now) j (length w_half.now)
+    }
+{
+    let n_out = out.len();
+    let r = w_half.len();
+    let r2 = r + r;
+    let mut j: usize = 0;
+    while j < n_out {
+        let mut acc = mul64(x[j + r], w_center);
+        let mut k: usize = 0;
+        while k < r {
+            let sum = add64(x[j + k], x[j + (r2 - k)]);
+            acc = fir_mac64(acc, sum, w_half[k]);
+            k += 1;
+        }
+        out[j] = acc;
+        j += 1;
+    }
+}
+
+/// Causal 1-pole B-spline IIR forward pass (`f64`), 0 ULP exact to `ni_splines.c:258-260`.
+pub fn spline_causal_f64_base(pole: f64, data: &mut [f64])
+    ensures data_len { length data.new ≡ length data.old }
+    ensures elems {
+        (k : ℕ) → k < length data.old →
+            canonicalize (get_or data.new k canonical_nan)
+            ≡ specs.spline_causal64 pole data.old k
+    }
+{
+    let n = data.len();
+    if n == 0 {
+        return;
+    }
+    let mut prev = data[0];
+    let mut i: usize = 0;
+    while i + 1 < n {
+        let next_i = i + 1;
+        prev = add64(data[next_i], mul64(pole, prev));
+        data[next_i] = prev;
+        i = next_i;
+    }
+}
+
+/// Anticausal 1-pole B-spline IIR backward pass (`f64`), 0 ULP exact to `ni_splines.c:262-264`.
+pub fn spline_anticausal_f64_base(pole: f64, data: &mut [f64])
+    ensures data_len { length data.new ≡ length data.old }
+    ensures elems {
+        (k : ℕ) → k < length data.old →
+            canonicalize (get_or data.new (length data.old - 1 - k) canonical_nan)
+            ≡ specs.spline_anticausal64 pole data.old (length data.old) k
+    }
+{
+    let n = data.len();
+    if n == 0 {
+        return;
+    }
+    let last = n - 1;
+    let mut next = data[last];
+    let mut t: usize = 0;
+    while t + 1 < n {
+        let next_t = t + 1;
+        let idx = last - next_t;
+        next = mul64(pole, sub64(next, data[idx]));
+        data[idx] = next;
+        t = next_t;
+    }
+}
+
+/// Batched cubic Horner evaluation (`f64`), 0 ULP exact to SciPy `_ppoly.pyx:evaluate_poly1`.
+pub fn horner_cubic_f64_base(
+    c0: &[f64],
+    c1: &[f64],
+    c2: &[f64],
+    c3: &[f64],
+    t: &[f64],
+    out: &mut [f64],
+)
+    requires { length c0.now ≡ length out.old }
+    requires { length c1.now ≡ length out.old }
+    requires { length c2.now ≡ length out.old }
+    requires { length c3.now ≡ length out.old }
+    requires { length t.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.horner_cubic64
+                (get_or c0.now k canonical_nan) (get_or c1.now k canonical_nan)
+                (get_or c2.now k canonical_nan) (get_or c3.now k canonical_nan)
+                (get_or t.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let mut i: usize = 0;
+    while i < n {
+        let ti = t[i];
+        let a1 = add64(mul64(c0[i], ti), c1[i]);
+        let a2 = add64(mul64(a1, ti), c2[i]);
+        out[i] = add64(mul64(a2, ti), c3[i]);
+        i += 1;
+    }
+}
+
+// ============================================================================
+// Stockham mixed radix-4 / radix-8 FFT baseline kernels (Regime B, 0 ULP)
+// ============================================================================
+
+/// Scalar slice store helper avoiding deep nested `set` terms in multi-arm FFT loops.
+#[inline(always)]
+pub fn store_f64(dst: &mut [f64], idx: usize, val: f64)
+    requires { idx < length dst.old }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures hit { get_or dst.new idx canonical_nan ≡ val }
+    ensures miss {
+        (k : ℕ) → k < length dst.old → (k < idx) ⊎ (idx < k) →
+            get_or dst.new k canonical_nan ≡ get_or dst.old k canonical_nan
+    }
+{
+    dst[idx] = val;
+}
+
+/// Scalar twiddle-free radix-4 DFT butterfly (`0 ULP` exact to `specs.radix4_notwiddle64`).
+#[inline(always)]
+pub fn radix4_notwiddle_scalar64(
+    t0r: f64, t0i: f64,
+    t1r: f64, t1i: f64,
+    t2r: f64, t2i: f64,
+    t3r: f64, t3i: f64,
+    s: f64, ns: f64,
+) -> (f64, f64, f64, f64, f64, f64, f64, f64)
+    ensures value {
+        ( canonicalize result.0, canonicalize result.1
+        , canonicalize result.2, canonicalize result.3
+        , canonicalize result.4, canonicalize result.5
+        , canonicalize result.6, canonicalize result.7 )
+        ≡ specs.radix4_notwiddle64 t0r t0i t1r t1i t2r t2i t3r t3i s ns
+    }
+{
+    let a0r = add64(t0r, t2r);
+    let a0i = add64(t0i, t2i);
+    let a1r = sub64(t0r, t2r);
+    let a1i = sub64(t0i, t2i);
+    let a2r = add64(t1r, t3r);
+    let a2i = add64(t1i, t3i);
+    let a3r = sub64(t1r, t3r);
+    let a3i = sub64(t1i, t3i);
+    let d3r = mul64(ns, a3i);
+    let d3i = mul64(s, a3r);
+    (
+        add64(a0r, a2r), add64(a0i, a2i),
+        add64(a1r, d3r), add64(a1i, d3i),
+        sub64(a0r, a2r), sub64(a0i, a2i),
+        sub64(a1r, d3r), sub64(a1i, d3i),
+    )
+}
+
+/// Scalar twiddle-free radix-8 DFT butterfly (`0 ULP` exact to `specs.radix8_notwiddle64`).
+#[inline(always)]
+pub fn radix8_notwiddle_scalar64(
+    t0r: f64, t0i: f64,
+    t1r: f64, t1i: f64,
+    t2r: f64, t2i: f64,
+    t3r: f64, t3i: f64,
+    t4r: f64, t4i: f64,
+    t5r: f64, t5i: f64,
+    t6r: f64, t6i: f64,
+    t7r: f64, t7i: f64,
+    s: f64, ns: f64, c8: f64,
+) -> (
+    (f64, f64, f64, f64, f64, f64, f64, f64),
+    (f64, f64, f64, f64, f64, f64, f64, f64),
+)
+    ensures value {
+        ( ( canonicalize result.0.0, canonicalize result.0.1
+          , canonicalize result.0.2, canonicalize result.0.3
+          , canonicalize result.0.4, canonicalize result.0.5
+          , canonicalize result.0.6, canonicalize result.0.7 )
+        , ( canonicalize result.1.0, canonicalize result.1.1
+          , canonicalize result.1.2, canonicalize result.1.3
+          , canonicalize result.1.4, canonicalize result.1.5
+          , canonicalize result.1.6, canonicalize result.1.7 ) )
+        ≡ specs.radix8_notwiddle64
+            t0r t0i t1r t1i t2r t2i t3r t3i
+            t4r t4i t5r t5i t6r t6i t7r t7i
+            s ns c8
+    }
+{
+    let (e0r, e0i, e1r, e1i, e2r, e2i, e3r, e3i) =
+        radix4_notwiddle_scalar64(t0r, t0i, t2r, t2i, t4r, t4i, t6r, t6i, s, ns);
+    let (o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i) =
+        radix4_notwiddle_scalar64(t1r, t1i, t3r, t3i, t5r, t5i, t7r, t7i, s, ns);
+    let u0r = o0r;
+    let u0i = o0i;
+    let u1r = mul64(c8, add64(o1r, mul64(ns, o1i)));
+    let u1i = mul64(c8, add64(o1i, mul64(s, o1r)));
+    let u2r = mul64(ns, o2i);
+    let u2i = mul64(s, o2r);
+    let u3r = mul64(c8, sub64(mul64(ns, o3i), o3r));
+    let u3i = mul64(c8, sub64(mul64(s, o3r), o3i));
+    (
+        (
+            add64(e0r, u0r), add64(e0i, u0i),
+            add64(e1r, u1r), add64(e1i, u1i),
+            add64(e2r, u2r), add64(e2i, u2i),
+            add64(e3r, u3r), add64(e3i, u3i),
+        ),
+        (
+            sub64(e0r, u0r), sub64(e0i, u0i),
+            sub64(e1r, u1r), sub64(e1i, u1i),
+            sub64(e2r, u2r), sub64(e2i, u2i),
+            sub64(e3r, u3r), sub64(e3i, u3i),
+        ),
+    )
+}
+
+/// Scalar Stockham radix-4 group pass (`j = 0..m`), `0 ULP` exact.
+pub fn fft_stockham_radix4_group_f64_base(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+)
+    requires { m ≤ qm }
+    requires { 3 * qm + m ≤ length in_r.now }
+    requires { 3 * qm + m ≤ length in_i.now }
+    requires { length out_r.old ≡ 4 * m }
+    requires { length out_i.old ≡ 4 * m }
+    requires { length wr.now ≡ 3 * m }
+    requires { length wi.now ≡ 3 * m }
+    ensures out_r_len { length out_r.new ≡ 4 * m }
+    ensures out_i_len { length out_i.new ≡ 4 * m }
+    ensures elems {
+        (k : ℕ) → k < m →
+            ( canonicalize (get_or out_r.new k canonical_nan)
+            , canonicalize (get_or out_i.new k canonical_nan)
+            , canonicalize (get_or out_r.new (m + k) canonical_nan)
+            , canonicalize (get_or out_i.new (m + k) canonical_nan)
+            , canonicalize (get_or out_r.new (2 * m + k) canonical_nan)
+            , canonicalize (get_or out_i.new (2 * m + k) canonical_nan)
+            , canonicalize (get_or out_r.new (3 * m + k) canonical_nan)
+            , canonicalize (get_or out_i.new (3 * m + k) canonical_nan) )
+            ≡ specs.radix4_group_elem64 in_r.now in_i.now wr.now wi.now m qm k s ns
+    }
+{
+    let qm2 = qm + qm;
+    let qm3 = qm2 + qm;
+    let m2 = m + m;
+    let m3 = m2 + m;
+    let mut j: usize = 0;
+    while j < m {
+        let (t1r, t1i) = cmul64(in_r[qm + j], in_i[qm + j], wr[j], wi[j]);
+        let (t2r, t2i) = cmul64(in_r[qm2 + j], in_i[qm2 + j], wr[m + j], wi[m + j]);
+        let (t3r, t3i) = cmul64(in_r[qm3 + j], in_i[qm3 + j], wr[m2 + j], wi[m2 + j]);
+        let (y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i) =
+            radix4_notwiddle_scalar64(in_r[j], in_i[j], t1r, t1i, t2r, t2i, t3r, t3i, s, ns);
+        store_f64(out_r, j, y0r);
+        store_f64(out_r, m + j, y1r);
+        store_f64(out_r, m2 + j, y2r);
+        store_f64(out_r, m3 + j, y3r);
+        store_f64(out_i, j, y0i);
+        store_f64(out_i, m + j, y1i);
+        store_f64(out_i, m2 + j, y2i);
+        store_f64(out_i, m3 + j, y3i);
+        j += 1;
+    }
+}
+
+/// Scalar Stockham radix-8 group pass (`j = 0..m`), `0 ULP` exact.
+pub fn fft_stockham_radix8_group_f64_base(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+    c8: f64,
+)
+    requires { m ≤ qm }
+    requires { 7 * qm + m ≤ length in_r.now }
+    requires { 7 * qm + m ≤ length in_i.now }
+    requires { length out_r.old ≡ 8 * m }
+    requires { length out_i.old ≡ 8 * m }
+    requires { length wr.now ≡ 7 * m }
+    requires { length wi.now ≡ 7 * m }
+    ensures out_r_len { length out_r.new ≡ 8 * m }
+    ensures out_i_len { length out_i.new ≡ 8 * m }
+    ensures elems {
+        (k : ℕ) → k < m →
+            ( ( canonicalize (get_or out_r.new k canonical_nan)
+              , canonicalize (get_or out_i.new k canonical_nan)
+              , canonicalize (get_or out_r.new (m + k) canonical_nan)
+              , canonicalize (get_or out_i.new (m + k) canonical_nan)
+              , canonicalize (get_or out_r.new (2 * m + k) canonical_nan)
+              , canonicalize (get_or out_i.new (2 * m + k) canonical_nan)
+              , canonicalize (get_or out_r.new (3 * m + k) canonical_nan)
+              , canonicalize (get_or out_i.new (3 * m + k) canonical_nan) )
+            , ( canonicalize (get_or out_r.new (4 * m + k) canonical_nan)
+              , canonicalize (get_or out_i.new (4 * m + k) canonical_nan)
+              , canonicalize (get_or out_r.new (5 * m + k) canonical_nan)
+              , canonicalize (get_or out_i.new (5 * m + k) canonical_nan)
+              , canonicalize (get_or out_r.new (6 * m + k) canonical_nan)
+              , canonicalize (get_or out_i.new (6 * m + k) canonical_nan)
+              , canonicalize (get_or out_r.new (7 * m + k) canonical_nan)
+              , canonicalize (get_or out_i.new (7 * m + k) canonical_nan) ) )
+            ≡ specs.radix8_group_elem64 in_r.now in_i.now wr.now wi.now m qm k s ns c8
+    }
+{
+    let qm2 = qm + qm;
+    let qm3 = qm2 + qm;
+    let qm4 = qm3 + qm;
+    let qm5 = qm4 + qm;
+    let qm6 = qm5 + qm;
+    let qm7 = qm6 + qm;
+    let m2 = m + m;
+    let m3 = m2 + m;
+    let m4 = m3 + m;
+    let m5 = m4 + m;
+    let m6 = m5 + m;
+    let m7 = m6 + m;
+    let mut j: usize = 0;
+    while j < m {
+        let (t1r, t1i) = cmul64(in_r[qm + j], in_i[qm + j], wr[j], wi[j]);
+        let (t2r, t2i) = cmul64(in_r[qm2 + j], in_i[qm2 + j], wr[m + j], wi[m + j]);
+        let (t3r, t3i) = cmul64(in_r[qm3 + j], in_i[qm3 + j], wr[m2 + j], wi[m2 + j]);
+        let (t4r, t4i) = cmul64(in_r[qm4 + j], in_i[qm4 + j], wr[m3 + j], wi[m3 + j]);
+        let (t5r, t5i) = cmul64(in_r[qm5 + j], in_i[qm5 + j], wr[m4 + j], wi[m4 + j]);
+        let (t6r, t6i) = cmul64(in_r[qm6 + j], in_i[qm6 + j], wr[m5 + j], wi[m5 + j]);
+        let (t7r, t7i) = cmul64(in_r[qm7 + j], in_i[qm7 + j], wr[m6 + j], wi[m6 + j]);
+        let (
+            (y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i),
+            (y4r, y4i, y5r, y5i, y6r, y6i, y7r, y7i),
+        ) = radix8_notwiddle_scalar64(
+            in_r[j], in_i[j], t1r, t1i, t2r, t2i, t3r, t3i,
+            t4r, t4i, t5r, t5i, t6r, t6i, t7r, t7i,
+            s, ns, c8,
+        );
+        store_f64(out_r, j, y0r);
+        store_f64(out_r, m + j, y1r);
+        store_f64(out_r, m2 + j, y2r);
+        store_f64(out_r, m3 + j, y3r);
+        store_f64(out_r, m4 + j, y4r);
+        store_f64(out_r, m5 + j, y5r);
+        store_f64(out_r, m6 + j, y6r);
+        store_f64(out_r, m7 + j, y7r);
+        store_f64(out_i, j, y0i);
+        store_f64(out_i, m + j, y1i);
+        store_f64(out_i, m2 + j, y2i);
+        store_f64(out_i, m3 + j, y3i);
+        store_f64(out_i, m4 + j, y4i);
+        store_f64(out_i, m5 + j, y5i);
+        store_f64(out_i, m6 + j, y6i);
+        store_f64(out_i, m7 + j, y7i);
+        j += 1;
+    }
+}

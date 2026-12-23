@@ -1,0 +1,3835 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized proved kernels for `rattle-signal` (Regime B, 0 ULP exact IEEE-754):
+//! - 2× unrolled single-channel SOS & lfilter biquads (`f32`/`f64`)
+//! - 256-bit AVX2 `f32x8` (8-ch) and `f64x4` (4-ch) simultaneous SOS & lfilter banks
+//! - 256-bit AVX2 `f32x8` (8-out) and `f64x4` (4-out) FIR row-accumulate kernels
+
+use core::simd::prelude::*;
+use dsp_core::{
+    add64, biquad_df2t_f32x8, biquad_df2t_f64x4, biquad_df2t_ma_f32x8, biquad_df2t_ma_f64x4,
+    biquad_df2t_ma_step32, biquad_df2t_ma_step64, biquad_df2t_step32, biquad_df2t_step64,
+    cmul64, cmul_f64x4, conj_cmul64, conj_cmul_f64x4, fir_mac32, fir_mac64, fir_mac_f32x8,
+    fir_mac_f64x4, mul64, sub64,
+};
+
+ghost { from RattleIeee.Float use canonical_nan, canonicalize };
+ghost { from native.List use get_or };
+ghost { from std.Logic use ◌⊎◌ };
+
+// ============================================================================
+// Single-channel 2× unrolled SOS sections (`f32` & `f64`)
+// ============================================================================
+
+/// 2× unrolled register-hoisted single-channel SOS DF2T (`f32`), 0 ULP exact to SciPy.
+pub fn sos_section_f32_opt(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.sos_sample32
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.sos_run32
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut r1 = state[0];
+    let mut r2 = state[1];
+
+    let limit = if n > 1 { n - 1 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit {
+        let (ya, r1a, r2a) = biquad_df2t_ma_step32(b0, b1, b2, a1, a2, input[i], r1, r2);
+        let (yb, r1b, r2b) = biquad_df2t_ma_step32(b0, b1, b2, a1, a2, input[i + 1], r1a, r2a);
+        output[i] = ya;
+        output[i + 1] = yb;
+        r1 = r1b;
+        r2 = r2b;
+        i += 2;
+    }
+    if i < n {
+        let (y, nr1, nr2) = biquad_df2t_ma_step32(b0, b1, b2, a1, a2, input[i], r1, r2);
+        output[i] = y;
+        r1 = nr1;
+        r2 = nr2;
+    }
+    state[0] = r1;
+    state[1] = r2;
+}
+
+/// 2× unrolled register-hoisted single-channel SOS DF2T (`f64`), 0 ULP exact to SciPy.
+pub fn sos_section_f64_opt(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.sos_sample64
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.sos_run64
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut r1 = state[0];
+    let mut r2 = state[1];
+
+    let limit = if n > 1 { n - 1 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit {
+        let (ya, r1a, r2a) = biquad_df2t_ma_step64(b0, b1, b2, a1, a2, input[i], r1, r2);
+        let (yb, r1b, r2b) = biquad_df2t_ma_step64(b0, b1, b2, a1, a2, input[i + 1], r1a, r2a);
+        output[i] = ya;
+        output[i + 1] = yb;
+        r1 = r1b;
+        r2 = r2b;
+        i += 2;
+    }
+    if i < n {
+        let (y, nr1, nr2) = biquad_df2t_ma_step64(b0, b1, b2, a1, a2, input[i], r1, r2);
+        output[i] = y;
+        r1 = nr1;
+        r2 = nr2;
+    }
+    state[0] = r1;
+    state[1] = r2;
+}
+
+// ============================================================================
+// Multi-channel AVX2 SIMD SOS section banks (`f32x8` & `f64x4`)
+// ============================================================================
+
+/// Verified 256-bit AVX2 (`f32x8`) 8-channel simultaneous SOS section (`dsp_core::biquad_df2t_ma_f32x8`).
+#[inline(never)]
+pub fn sos_section_bank8_f32_opt(
+    coeffs: &[[f32; 8]; 5],
+    states: &mut [[f32; 8]; 2],
+    input: &[[f32; 8]],
+    output: &mut [[f32; 8]],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) (ch : ℕ) → k < min (length input.now) (length output.old) → ch < 8 →
+            canonicalize (specs.frame_ch output.new k ch)
+            ≡ specs.sos_ch_sample32
+                (specs.frame_ch coeffs.now 0 ch)
+                (specs.frame_ch coeffs.now 1 ch)
+                (specs.frame_ch coeffs.now 2 ch)
+                (specs.frame_ch coeffs.now 3 ch)
+                (specs.frame_ch coeffs.now 4 ch)
+                input.now
+                ch
+                (specs.frame_ch states.old 0 ch)
+                (specs.frame_ch states.old 1 ch)
+                k
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = f32x8::from_array(coeffs[0]);
+    let b1 = f32x8::from_array(coeffs[1]);
+    let b2 = f32x8::from_array(coeffs[2]);
+    let a1 = f32x8::from_array(coeffs[3]);
+    let a2 = f32x8::from_array(coeffs[4]);
+    let mut r1 = f32x8::from_array(states[0]);
+    let mut r2 = f32x8::from_array(states[1]);
+
+    let mut i: usize = 0;
+    while i < n {
+        let x = f32x8::from_array(input[i]);
+        let (y, nr1, nr2) = biquad_df2t_ma_f32x8(b0, b1, b2, a1, a2, x, r1, r2);
+        r1 = nr1;
+        r2 = nr2;
+        output[i] = y.to_array();
+        i += 1;
+    }
+    states[0] = r1.to_array();
+    states[1] = r2.to_array();
+}
+
+/// Verified 256-bit AVX2 (`f64x4`) 4-channel simultaneous SOS section (`biquad_df2t_ma_f64x4`).
+#[inline(never)]
+pub fn sos_section_bank4_f64_opt(
+    coeffs: &[[f64; 4]; 5],
+    states: &mut [[f64; 4]; 2],
+    input: &[[f64; 4]],
+    output: &mut [[f64; 4]],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) (ch : ℕ) → k < min (length input.now) (length output.old) → ch < 4 →
+            canonicalize (specs.frame_ch output.new k ch)
+            ≡ specs.sos_ch_sample64
+                (specs.frame_ch coeffs.now 0 ch)
+                (specs.frame_ch coeffs.now 1 ch)
+                (specs.frame_ch coeffs.now 2 ch)
+                (specs.frame_ch coeffs.now 3 ch)
+                (specs.frame_ch coeffs.now 4 ch)
+                input.now
+                ch
+                (specs.frame_ch states.old 0 ch)
+                (specs.frame_ch states.old 1 ch)
+                k
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = f64x4::from_array(coeffs[0]);
+    let b1 = f64x4::from_array(coeffs[1]);
+    let b2 = f64x4::from_array(coeffs[2]);
+    let a1 = f64x4::from_array(coeffs[3]);
+    let a2 = f64x4::from_array(coeffs[4]);
+    let mut r1 = f64x4::from_array(states[0]);
+    let mut r2 = f64x4::from_array(states[1]);
+
+    let mut i: usize = 0;
+    while i < n {
+        let x = f64x4::from_array(input[i]);
+        let (y, nr1, nr2) = biquad_df2t_ma_f64x4(b0, b1, b2, a1, a2, x, r1, r2);
+        r1 = nr1;
+        r2 = nr2;
+        output[i] = y.to_array();
+        i += 1;
+    }
+    states[0] = r1.to_array();
+    states[1] = r2.to_array();
+}
+
+// ============================================================================
+// Single-channel & multi-channel lfilter biquad (`f32` & `f64`)
+// ============================================================================
+
+/// 2× unrolled single-channel lfilter DF2T biquad (`f32`), 0 ULP exact to SciPy `_lfilter.cc`.
+pub fn lfilter_biquad_f32_opt(
+    coeffs: &[f32; 5],
+    state: &mut [f32; 2],
+    input: &[f32],
+    output: &mut [f32],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.lfilt_sample32
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.lfilt_run32
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut s1 = state[0];
+    let mut s2 = state[1];
+
+    let limit = if n > 1 { n - 1 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit {
+        let (ya, s1a, s2a) = biquad_df2t_step32(b0, b1, b2, a1, a2, input[i], s1, s2);
+        let (yb, s1b, s2b) = biquad_df2t_step32(b0, b1, b2, a1, a2, input[i + 1], s1a, s2a);
+        output[i] = ya;
+        output[i + 1] = yb;
+        s1 = s1b;
+        s2 = s2b;
+        i += 2;
+    }
+    if i < n {
+        let (y, ns1, ns2) = biquad_df2t_step32(b0, b1, b2, a1, a2, input[i], s1, s2);
+        output[i] = y;
+        s1 = ns1;
+        s2 = ns2;
+    }
+    state[0] = s1;
+    state[1] = s2;
+}
+
+/// 2× unrolled single-channel lfilter DF2T biquad (`f64`), 0 ULP exact to SciPy `_lfilter.cc`.
+pub fn lfilter_biquad_f64_opt(
+    coeffs: &[f64; 5],
+    state: &mut [f64; 2],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.lfilt_sample64
+                (get_or coeffs.now 0 canonical_nan)
+                (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan)
+                (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                input.now
+                (get_or state.old 0 canonical_nan)
+                (get_or state.old 1 canonical_nan)
+                k
+    }
+    ensures final_state {
+        (canonicalize (get_or state.new 0 canonical_nan),
+         canonicalize (get_or state.new 1 canonical_nan))
+        ≡ specs.lfilt_run64
+            (get_or coeffs.now 0 canonical_nan)
+            (get_or coeffs.now 1 canonical_nan)
+            (get_or coeffs.now 2 canonical_nan)
+            (get_or coeffs.now 3 canonical_nan)
+            (get_or coeffs.now 4 canonical_nan)
+            input.now
+            (get_or state.old 0 canonical_nan)
+            (get_or state.old 1 canonical_nan)
+            (min (length input.now) (length output.old))
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = coeffs[0];
+    let b1 = coeffs[1];
+    let b2 = coeffs[2];
+    let a1 = coeffs[3];
+    let a2 = coeffs[4];
+    let mut s1 = state[0];
+    let mut s2 = state[1];
+
+    let limit = if n > 1 { n - 1 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit {
+        let (ya, s1a, s2a) = biquad_df2t_step64(b0, b1, b2, a1, a2, input[i], s1, s2);
+        let (yb, s1b, s2b) = biquad_df2t_step64(b0, b1, b2, a1, a2, input[i + 1], s1a, s2a);
+        output[i] = ya;
+        output[i + 1] = yb;
+        s1 = s1b;
+        s2 = s2b;
+        i += 2;
+    }
+    if i < n {
+        let (y, ns1, ns2) = biquad_df2t_step64(b0, b1, b2, a1, a2, input[i], s1, s2);
+        output[i] = y;
+        s1 = ns1;
+        s2 = ns2;
+    }
+    state[0] = s1;
+    state[1] = s2;
+}
+
+/// Verified 256-bit AVX2 (`f32x8`) 8-channel simultaneous lfilter biquad (`dsp_core::biquad_df2t_f32x8`).
+#[inline(never)]
+pub fn lfilter_biquad_bank8_f32_opt(
+    coeffs: &[[f32; 8]; 5],
+    states: &mut [[f32; 8]; 2],
+    input: &[[f32; 8]],
+    output: &mut [[f32; 8]],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) (ch : ℕ) → k < min (length input.now) (length output.old) → ch < 8 →
+            canonicalize (specs.frame_ch output.new k ch)
+            ≡ specs.lfilt_ch_sample32
+                (specs.frame_ch coeffs.now 0 ch)
+                (specs.frame_ch coeffs.now 1 ch)
+                (specs.frame_ch coeffs.now 2 ch)
+                (specs.frame_ch coeffs.now 3 ch)
+                (specs.frame_ch coeffs.now 4 ch)
+                input.now
+                ch
+                (specs.frame_ch states.old 0 ch)
+                (specs.frame_ch states.old 1 ch)
+                k
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = f32x8::from_array(coeffs[0]);
+    let b1 = f32x8::from_array(coeffs[1]);
+    let b2 = f32x8::from_array(coeffs[2]);
+    let a1 = f32x8::from_array(coeffs[3]);
+    let a2 = f32x8::from_array(coeffs[4]);
+    let mut s1 = f32x8::from_array(states[0]);
+    let mut s2 = f32x8::from_array(states[1]);
+
+    let mut i: usize = 0;
+    while i < n {
+        let x = f32x8::from_array(input[i]);
+        let (y, ns1, ns2) = biquad_df2t_f32x8(b0, b1, b2, a1, a2, x, s1, s2);
+        s1 = ns1;
+        s2 = ns2;
+        output[i] = y.to_array();
+        i += 1;
+    }
+    states[0] = s1.to_array();
+    states[1] = s2.to_array();
+}
+
+/// Verified 256-bit AVX2 (`f64x4`) 4-channel simultaneous lfilter biquad (`dsp_core::biquad_df2t_f64x4`).
+#[inline(never)]
+pub fn lfilter_biquad_bank4_f64_opt(
+    coeffs: &[[f64; 4]; 5],
+    states: &mut [[f64; 4]; 2],
+    input: &[[f64; 4]],
+    output: &mut [[f64; 4]],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) (ch : ℕ) → k < min (length input.now) (length output.old) → ch < 4 →
+            canonicalize (specs.frame_ch output.new k ch)
+            ≡ specs.lfilt_ch_sample64
+                (specs.frame_ch coeffs.now 0 ch)
+                (specs.frame_ch coeffs.now 1 ch)
+                (specs.frame_ch coeffs.now 2 ch)
+                (specs.frame_ch coeffs.now 3 ch)
+                (specs.frame_ch coeffs.now 4 ch)
+                input.now
+                ch
+                (specs.frame_ch states.old 0 ch)
+                (specs.frame_ch states.old 1 ch)
+                k
+    }
+{
+    let n = if input.len() < output.len() {
+        input.len()
+    } else {
+        output.len()
+    };
+    let b0 = f64x4::from_array(coeffs[0]);
+    let b1 = f64x4::from_array(coeffs[1]);
+    let b2 = f64x4::from_array(coeffs[2]);
+    let a1 = f64x4::from_array(coeffs[3]);
+    let a2 = f64x4::from_array(coeffs[4]);
+    let mut s1 = f64x4::from_array(states[0]);
+    let mut s2 = f64x4::from_array(states[1]);
+
+    let mut i: usize = 0;
+    while i < n {
+        let x = f64x4::from_array(input[i]);
+        let (y, ns1, ns2) = biquad_df2t_f64x4(b0, b1, b2, a1, a2, x, s1, s2);
+        s1 = ns1;
+        s2 = ns2;
+        output[i] = y.to_array();
+        i += 1;
+    }
+    states[0] = s1.to_array();
+    states[1] = s2.to_array();
+}
+
+// ============================================================================
+// AVX2 SIMD FIR row-accumulate kernels (`f32x8` & `f64x4`, 0 ULP exact)
+// ============================================================================
+
+/// 256-bit AVX2 (`4 × f32x8`) 32-output-wide FIR row accumulation with 8-wide & scalar tails.
+/// Computes `out[j] += sum_{m=0}^{h.len()-1} x[j + m] * h[m]` in exact left-to-right tap order.
+/// 4 independent `f32x8` accumulators saturate Zen 4's dual 256-bit FP pipes (16 FMACs/cycle).
+#[inline(never)]
+pub fn fir_row_accum_f32_opt(x: &[f32], h: &[f32], out: &mut [f32])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (j : ℕ) → j < length out.old →
+            canonicalize (get_or out.new j canonical_nan)
+            ≡ specs.fir_acc32 (get_or out.old j canonical_nan) x.now h.now j (length h.now)
+    }
+{
+    let n_out = out.len();
+    let n_h = h.len();
+    let limit32 = if n_out >= 32 { n_out - 31 } else { 0 };
+    let mut j: usize = 0;
+    while j < limit32 {
+        let mut a0 = load_f32x8(out, j);
+        let mut a1 = load_f32x8(out, j + 8);
+        let mut a2 = load_f32x8(out, j + 16);
+        let mut a3 = load_f32x8(out, j + 24);
+        let mut m: usize = 0;
+        while m < n_h {
+            let base = j + m;
+            let vh = f32x8::splat(h[m]);
+            a0 = fir_mac_f32x8(a0, load_f32x8(x, base), vh);
+            a1 = fir_mac_f32x8(a1, load_f32x8(x, base + 8), vh);
+            a2 = fir_mac_f32x8(a2, load_f32x8(x, base + 16), vh);
+            a3 = fir_mac_f32x8(a3, load_f32x8(x, base + 24), vh);
+            m += 1;
+        }
+        store_f32x8(out, j, a0);
+        store_f32x8(out, j + 8, a1);
+        store_f32x8(out, j + 16, a2);
+        store_f32x8(out, j + 24, a3);
+        j += 32;
+    }
+    let limit8 = if n_out >= 8 { n_out - 7 } else { 0 };
+    while j < limit8 {
+        let mut acc = load_f32x8(out, j);
+        let mut m: usize = 0;
+        while m < n_h {
+            let base = j + m;
+            let vx = load_f32x8(x, base);
+            let vh = f32x8::splat(h[m]);
+            acc = fir_mac_f32x8(acc, vx, vh);
+            m += 1;
+        }
+        store_f32x8(out, j, acc);
+        j += 8;
+    }
+    while j < n_out {
+        let mut acc = out[j];
+        let mut m: usize = 0;
+        while m < n_h {
+            acc = fir_mac32(acc, x[j + m], h[m]);
+            m += 1;
+        }
+        out[j] = acc;
+        j += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) 16-output-wide FIR row accumulation with 4-wide & scalar tails.
+/// Computes `out[j] += sum_{m=0}^{h.len()-1} x[j + m] * h[m]` in exact left-to-right tap order.
+/// 4 independent `f64x4` accumulators saturate Zen 4's dual 256-bit FP pipes (8 FMACs/cycle).
+#[inline(never)]
+pub fn fir_row_accum_f64_opt(x: &[f64], h: &[f64], out: &mut [f64])
+    requires { length out.old + length h.now ≤ length x.now + 1 }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (j : ℕ) → j < length out.old →
+            canonicalize (get_or out.new j canonical_nan)
+            ≡ specs.fir_acc64 (get_or out.old j canonical_nan) x.now h.now j (length h.now)
+    }
+{
+    let n_out = out.len();
+    let n_h = h.len();
+    let limit16 = if n_out >= 16 { n_out - 15 } else { 0 };
+    let mut j: usize = 0;
+    while j < limit16 {
+        let mut a0 = load_f64x4(out, j);
+        let mut a1 = load_f64x4(out, j + 4);
+        let mut a2 = load_f64x4(out, j + 8);
+        let mut a3 = load_f64x4(out, j + 12);
+        let mut m: usize = 0;
+        while m < n_h {
+            let base = j + m;
+            let vh = f64x4::splat(h[m]);
+            a0 = fir_mac_f64x4(a0, load_f64x4(x, base), vh);
+            a1 = fir_mac_f64x4(a1, load_f64x4(x, base + 4), vh);
+            a2 = fir_mac_f64x4(a2, load_f64x4(x, base + 8), vh);
+            a3 = fir_mac_f64x4(a3, load_f64x4(x, base + 12), vh);
+            m += 1;
+        }
+        store_f64x4(out, j, a0);
+        store_f64x4(out, j + 4, a1);
+        store_f64x4(out, j + 8, a2);
+        store_f64x4(out, j + 12, a3);
+        j += 16;
+    }
+    let limit4 = if n_out >= 4 { n_out - 3 } else { 0 };
+    while j < limit4 {
+        let mut acc = load_f64x4(out, j);
+        let mut m: usize = 0;
+        while m < n_h {
+            let base = j + m;
+            let vx = load_f64x4(x, base);
+            let vh = f64x4::splat(h[m]);
+            acc = fir_mac_f64x4(acc, vx, vh);
+            m += 1;
+        }
+        store_f64x4(out, j, acc);
+        j += 4;
+    }
+    while j < n_out {
+        let mut acc = out[j];
+        let mut m: usize = 0;
+        while m < n_h {
+            acc = fir_mac64(acc, x[j + m], h[m]);
+            m += 1;
+        }
+        out[j] = acc;
+        j += 1;
+    }
+}
+
+#[test]
+fn test_rattle_signal_opt_smoke()
+    panics_only_if { ⊤ }
+{
+    let c32 = [1.0f32, 0.0, 0.0, 0.0, 0.0];
+    let mut st32 = [0.0f32; 2];
+    let inp32 = [1.0f32, -2.0, 3.5, 4.0, -1.0];
+    let mut out32 = [0.0f32; 5];
+    sos_section_f32_opt(&c32, &mut st32, &inp32, &mut out32);
+    assert!(out32[0] == 1.0 && out32[4] == -1.0);
+
+    let c4 = [[1.0f64; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]];
+    let mut st4 = [[0.0f64; 4]; 2];
+    let in4 = [[1.0f64, 2.0, 3.0, 4.0]; 3];
+    let mut out4 = [[0.0f64; 4]; 3];
+    sos_section_bank4_f64_opt(&c4, &mut st4, &in4, &mut out4);
+    assert!(out4[2][3] == 4.0);
+
+    let x64 = [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let h64 = [1.0f64, 2.0];
+    let mut fout = [0.0f64; 6];
+    fir_row_accum_f64_opt(&x64, &h64, &mut fout);
+    assert!(fout[0] == 5.0 && fout[4] == 17.0 && fout[5] == 20.0);
+}
+
+// ============================================================================
+// Fused multi-section SOS cascades (pipelined ILP in registers, 0 ULP exact)
+// ============================================================================
+
+/// Fused 2-section single-channel SOS cascade (`f64`), 0 ULP exact to SciPy.
+#[inline(never)]
+pub fn sos_cascade2_f64_opt(
+    coeffs: &[f64; 10],
+    state: &mut [f64; 4],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.sos2_sample64
+                coeffs.now input.now
+                (get_or state.old 0 canonical_nan) (get_or state.old 1 canonical_nan)
+                (get_or state.old 2 canonical_nan) (get_or state.old 3 canonical_nan)
+                k
+    }
+{
+    let n = if input.len() < output.len() { input.len() } else { output.len() };
+    let b0a = coeffs[0]; let b1a = coeffs[1]; let b2a = coeffs[2]; let a1a = coeffs[3]; let a2a = coeffs[4];
+    let b0b = coeffs[5]; let b1b = coeffs[6]; let b2b = coeffs[7]; let a1b = coeffs[8]; let a2b = coeffs[9];
+    let mut r1a = state[0]; let mut r2a = state[1];
+    let mut r1b = state[2]; let mut r2b = state[3];
+    let mut i: usize = 0;
+    while i < n {
+        let (y0, nr1a, nr2a) = biquad_df2t_ma_step64(b0a, b1a, b2a, a1a, a2a, input[i], r1a, r2a);
+        let (y1, nr1b, nr2b) = biquad_df2t_ma_step64(b0b, b1b, b2b, a1b, a2b, y0, r1b, r2b);
+        r1a = nr1a; r2a = nr2a;
+        r1b = nr1b; r2b = nr2b;
+        output[i] = y1;
+        i += 1;
+    }
+    state[0] = r1a; state[1] = r2a;
+    state[2] = r1b; state[3] = r2b;
+}
+
+/// Fused 4-section single-channel SOS cascade (`f64`), 0 ULP exact to SciPy.
+/// Unlocks 4-way OoO section pipeline parallelism with all states pinned in registers.
+#[inline(never)]
+pub fn sos_cascade4_f64_opt(
+    coeffs: &[f64; 20],
+    state: &mut [f64; 8],
+    input: &[f64],
+    output: &mut [f64],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) → k < min (length input.now) (length output.old) →
+            canonicalize (get_or output.new k canonical_nan)
+            ≡ specs.sos4_sample64
+                coeffs.now input.now
+                (get_or state.old 0 canonical_nan) (get_or state.old 1 canonical_nan)
+                (get_or state.old 2 canonical_nan) (get_or state.old 3 canonical_nan)
+                (get_or state.old 4 canonical_nan) (get_or state.old 5 canonical_nan)
+                (get_or state.old 6 canonical_nan) (get_or state.old 7 canonical_nan)
+                k
+    }
+{
+    let n = if input.len() < output.len() { input.len() } else { output.len() };
+    let b0a = coeffs[0];  let b1a = coeffs[1];  let b2a = coeffs[2];  let a1a = coeffs[3];  let a2a = coeffs[4];
+    let b0b = coeffs[5];  let b1b = coeffs[6];  let b2b = coeffs[7];  let a1b = coeffs[8];  let a2b = coeffs[9];
+    let b0c = coeffs[10]; let b1c = coeffs[11]; let b2c = coeffs[12]; let a1c = coeffs[13]; let a2c = coeffs[14];
+    let b0d = coeffs[15]; let b1d = coeffs[16]; let b2d = coeffs[17]; let a1d = coeffs[18]; let a2d = coeffs[19];
+    let mut r1a = state[0]; let mut r2a = state[1];
+    let mut r1b = state[2]; let mut r2b = state[3];
+    let mut r1c = state[4]; let mut r2c = state[5];
+    let mut r1d = state[6]; let mut r2d = state[7];
+    let mut i: usize = 0;
+    while i < n {
+        let (y0, nr1a, nr2a) = biquad_df2t_ma_step64(b0a, b1a, b2a, a1a, a2a, input[i], r1a, r2a);
+        let (y1, nr1b, nr2b) = biquad_df2t_ma_step64(b0b, b1b, b2b, a1b, a2b, y0, r1b, r2b);
+        let (y2, nr1c, nr2c) = biquad_df2t_ma_step64(b0c, b1c, b2c, a1c, a2c, y1, r1c, r2c);
+        let (y3, nr1d, nr2d) = biquad_df2t_ma_step64(b0d, b1d, b2d, a1d, a2d, y2, r1d, r2d);
+        r1a = nr1a; r2a = nr2a;
+        r1b = nr1b; r2b = nr2b;
+        r1c = nr1c; r2c = nr2c;
+        r1d = nr1d; r2d = nr2d;
+        output[i] = y3;
+        i += 1;
+    }
+    state[0] = r1a; state[1] = r2a;
+    state[2] = r1b; state[3] = r2b;
+    state[4] = r1c; state[5] = r2c;
+    state[6] = r1d; state[7] = r2d;
+}
+
+/// Fused 2-section 8-channel AVX2 (`f32x8`) SOS cascade, 0 ULP exact to SciPy.
+#[inline(never)]
+pub fn sos_cascade2_bank8_f32_opt(
+    coeffs: &[f32; 10],
+    states: &mut [[f32; 8]; 4],
+    input: &[[f32; 8]],
+    output: &mut [[f32; 8]],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) (ch : ℕ) → k < min (length input.now) (length output.old) → ch < 8 →
+            canonicalize (specs.frame_ch output.new k ch)
+            ≡ specs.sos2_ch_sample32
+                coeffs.now input.now ch
+                (specs.frame_ch states.old 0 ch) (specs.frame_ch states.old 1 ch)
+                (specs.frame_ch states.old 2 ch) (specs.frame_ch states.old 3 ch)
+                k
+    }
+{
+    let n = if input.len() < output.len() { input.len() } else { output.len() };
+    let b0a = f32x8::splat(coeffs[0]); let b1a = f32x8::splat(coeffs[1]); let b2a = f32x8::splat(coeffs[2]);
+    let a1a = f32x8::splat(coeffs[3]); let a2a = f32x8::splat(coeffs[4]);
+    let b0b = f32x8::splat(coeffs[5]); let b1b = f32x8::splat(coeffs[6]); let b2b = f32x8::splat(coeffs[7]);
+    let a1b = f32x8::splat(coeffs[8]); let a2b = f32x8::splat(coeffs[9]);
+    let mut r1a = f32x8::from_array(states[0]); let mut r2a = f32x8::from_array(states[1]);
+    let mut r1b = f32x8::from_array(states[2]); let mut r2b = f32x8::from_array(states[3]);
+    let mut i: usize = 0;
+    while i < n {
+        let x = f32x8::from_array(input[i]);
+        let (y0, nr1a, nr2a) = biquad_df2t_ma_f32x8(b0a, b1a, b2a, a1a, a2a, x, r1a, r2a);
+        let (y1, nr1b, nr2b) = biquad_df2t_ma_f32x8(b0b, b1b, b2b, a1b, a2b, y0, r1b, r2b);
+        r1a = nr1a; r2a = nr2a;
+        r1b = nr1b; r2b = nr2b;
+        output[i] = y1.to_array();
+        i += 1;
+    }
+    states[0] = r1a.to_array(); states[1] = r2a.to_array();
+    states[2] = r1b.to_array(); states[3] = r2b.to_array();
+}
+
+/// Fused 2-section 4-channel AVX2 (`f64x4`) SOS cascade, 0 ULP exact to SciPy.
+#[inline(never)]
+pub fn sos_cascade2_bank4_f64_opt(
+    coeffs: &[f64; 10],
+    states: &mut [[f64; 4]; 4],
+    input: &[[f64; 4]],
+    output: &mut [[f64; 4]],
+)
+    ensures out_len { length output.new ≡ length output.old }
+    ensures samples {
+        (k : ℕ) (ch : ℕ) → k < min (length input.now) (length output.old) → ch < 4 →
+            canonicalize (specs.frame_ch output.new k ch)
+            ≡ specs.sos2_ch_sample64
+                coeffs.now input.now ch
+                (specs.frame_ch states.old 0 ch) (specs.frame_ch states.old 1 ch)
+                (specs.frame_ch states.old 2 ch) (specs.frame_ch states.old 3 ch)
+                k
+    }
+{
+    let n = if input.len() < output.len() { input.len() } else { output.len() };
+    let b0a = f64x4::splat(coeffs[0]); let b1a = f64x4::splat(coeffs[1]); let b2a = f64x4::splat(coeffs[2]);
+    let a1a = f64x4::splat(coeffs[3]); let a2a = f64x4::splat(coeffs[4]);
+    let b0b = f64x4::splat(coeffs[5]); let b1b = f64x4::splat(coeffs[6]); let b2b = f64x4::splat(coeffs[7]);
+    let a1b = f64x4::splat(coeffs[8]); let a2b = f64x4::splat(coeffs[9]);
+    let mut r1a = f64x4::from_array(states[0]); let mut r2a = f64x4::from_array(states[1]);
+    let mut r1b = f64x4::from_array(states[2]); let mut r2b = f64x4::from_array(states[3]);
+    let mut i: usize = 0;
+    while i < n {
+        let x = f64x4::from_array(input[i]);
+        let (y0, nr1a, nr2a) = biquad_df2t_ma_f64x4(b0a, b1a, b2a, a1a, a2a, x, r1a, r2a);
+        let (y1, nr1b, nr2b) = biquad_df2t_ma_f64x4(b0b, b1b, b2b, a1b, a2b, y0, r1b, r2b);
+        r1a = nr1a; r2a = nr2a;
+        r1b = nr1b; r2b = nr2b;
+        output[i] = y1.to_array();
+        i += 1;
+    }
+    states[0] = r1a.to_array(); states[1] = r2a.to_array();
+    states[2] = r1b.to_array(); states[3] = r2b.to_array();
+}
+
+// ============================================================================
+// Section 2 AVX2 Kernels: ndimage, fft, interpolate (Regime B, 0 ULP exact)
+// ============================================================================
+
+/// 256-bit AVX2 (`f64x4`) split-complex multiply (`dsp_core::cmul_f64x4`), 0 ULP exact.
+#[inline(never)]
+pub fn cmul_split_f64_opt(
+    ar: &[f64],
+    ai: &[f64],
+    br: &[f64],
+    bi: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length ar.now ≡ length out_r.old }
+    requires { length ai.now ≡ length out_r.old }
+    requires { length br.now ≡ length out_r.old }
+    requires { length bi.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures out_r_len { length out_r.new ≡ length out_r.old }
+    ensures out_i_len { length out_i.new ≡ length out_i.old }
+    ensures elems {
+        (k : ℕ) → k < length out_r.old →
+            (canonicalize (get_or out_r.new k canonical_nan),
+             canonicalize (get_or out_i.new k canonical_nan))
+            ≡ specs.cmul64
+                (get_or ar.now k canonical_nan) (get_or ai.now k canonical_nan)
+                (get_or br.now k canonical_nan) (get_or bi.now k canonical_nan)
+    }
+{
+    let n = out_r.len();
+    let limit = if n >= 4 { n - 3 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit {
+        let var = f64x4::from_array([ar[i], ar[i + 1], ar[i + 2], ar[i + 3]]);
+        let vai = f64x4::from_array([ai[i], ai[i + 1], ai[i + 2], ai[i + 3]]);
+        let vbr = f64x4::from_array([br[i], br[i + 1], br[i + 2], br[i + 3]]);
+        let vbi = f64x4::from_array([bi[i], bi[i + 1], bi[i + 2], bi[i + 3]]);
+        let (vre, vim) = cmul_f64x4(var, vai, vbr, vbi);
+        let re_arr = vre.to_array();
+        let im_arr = vim.to_array();
+        out_r[i] = re_arr[0];
+        out_r[i + 1] = re_arr[1];
+        out_r[i + 2] = re_arr[2];
+        out_r[i + 3] = re_arr[3];
+        out_i[i] = im_arr[0];
+        out_i[i + 1] = im_arr[1];
+        out_i[i + 2] = im_arr[2];
+        out_i[i + 3] = im_arr[3];
+        i += 4;
+    }
+    while i < n {
+        let (re, im) = cmul64(ar[i], ai[i], br[i], bi[i]);
+        out_r[i] = re;
+        out_i[i] = im;
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) Cooley-Tukey radix-2 FFT butterfly stage (`dsp_core::cmul_f64x4`).
+#[inline(never)]
+pub fn fft_radix2_bfly_f64_opt(
+    ur: &mut [f64],
+    ui: &mut [f64],
+    vr: &mut [f64],
+    vi: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+)
+    requires { length ui.old ≡ length ur.old }
+    requires { length vr.old ≡ length ur.old }
+    requires { length vi.old ≡ length ur.old }
+    requires { length wr.now ≡ length ur.old }
+    requires { length wi.now ≡ length ur.old }
+    ensures ur_len { length ur.new ≡ length ur.old }
+    ensures ui_len { length ui.new ≡ length ui.old }
+    ensures vr_len { length vr.new ≡ length vr.old }
+    ensures vi_len { length vi.new ≡ length vi.old }
+    ensures elems {
+        (k : ℕ) → k < length ur.old →
+            (canonicalize (get_or ur.new k canonical_nan),
+             canonicalize (get_or ui.new k canonical_nan),
+             canonicalize (get_or vr.new k canonical_nan),
+             canonicalize (get_or vi.new k canonical_nan))
+            ≡ specs.bfly_step64
+                (get_or ur.old k canonical_nan) (get_or ui.old k canonical_nan)
+                (get_or vr.old k canonical_nan) (get_or vi.old k canonical_nan)
+                (get_or wr.now k canonical_nan) (get_or wi.now k canonical_nan)
+    }
+{
+    let n = ur.len();
+    let limit = if n >= 4 { n - 3 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit {
+        let vur = f64x4::from_array([ur[i], ur[i + 1], ur[i + 2], ur[i + 3]]);
+        let vui = f64x4::from_array([ui[i], ui[i + 1], ui[i + 2], ui[i + 3]]);
+        let vvr = f64x4::from_array([vr[i], vr[i + 1], vr[i + 2], vr[i + 3]]);
+        let vvi = f64x4::from_array([vi[i], vi[i + 1], vi[i + 2], vi[i + 3]]);
+        let vwr = f64x4::from_array([wr[i], wr[i + 1], wr[i + 2], wr[i + 3]]);
+        let vwi = f64x4::from_array([wi[i], wi[i + 1], wi[i + 2], wi[i + 3]]);
+        let (tr, ti) = cmul_f64x4(vvr, vvi, vwr, vwi);
+        let nur = (vur + tr).to_array();
+        let nui = (vui + ti).to_array();
+        let nvr = (vur - tr).to_array();
+        let nvi = (vui - ti).to_array();
+        ur[i] = nur[0]; ur[i + 1] = nur[1]; ur[i + 2] = nur[2]; ur[i + 3] = nur[3];
+        ui[i] = nui[0]; ui[i + 1] = nui[1]; ui[i + 2] = nui[2]; ui[i + 3] = nui[3];
+        vr[i] = nvr[0]; vr[i + 1] = nvr[1]; vr[i + 2] = nvr[2]; vr[i + 3] = nvr[3];
+        vi[i] = nvi[0]; vi[i + 1] = nvi[1]; vi[i + 2] = nvi[2]; vi[i + 3] = nvi[3];
+        i += 4;
+    }
+    while i < n {
+        let a_r = ur[i];
+        let a_i = ui[i];
+        let (tr, ti) = cmul64(vr[i], vi[i], wr[i], wi[i]);
+        ur[i] = add64(a_r, tr);
+        ui[i] = add64(a_i, ti);
+        vr[i] = sub64(a_r, tr);
+        vi[i] = sub64(a_i, ti);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) 16-output-wide symmetric folded 1D correlation (`NI_Correlate1D`, 0 ULP exact).
+#[inline(never)]
+pub fn correlate1d_sym_f64_opt(x: &[f64], w_center: f64, w_half: &[f64], out: &mut [f64])
+    requires { length out.old + length w_half.now + length w_half.now ≤ length x.now }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (j : ℕ) → j < length out.old →
+            canonicalize (get_or out.new j canonical_nan)
+            ≡ specs.corr1d_sym_acc64 x.now w_center w_half.now (length w_half.now) j (length w_half.now)
+    }
+{
+    let n_out = out.len();
+    let r = w_half.len();
+    let r2 = r + r;
+    let vwc = f64x4::splat(w_center);
+    let limit16 = if n_out >= 16 { n_out - 15 } else { 0 };
+    let mut j: usize = 0;
+    while j < limit16 {
+        let c = j + r;
+        let mut a0 = load_f64x4(x, c) * vwc;
+        let mut a1 = load_f64x4(x, c + 4) * vwc;
+        let mut a2 = load_f64x4(x, c + 8) * vwc;
+        let mut a3 = load_f64x4(x, c + 12) * vwc;
+        let mut k: usize = 0;
+        while k < r {
+            let bl = j + k;
+            let br = j + (r2 - k);
+            let vw = f64x4::splat(w_half[k]);
+            a0 = fir_mac_f64x4(a0, load_f64x4(x, bl) + load_f64x4(x, br), vw);
+            a1 = fir_mac_f64x4(a1, load_f64x4(x, bl + 4) + load_f64x4(x, br + 4), vw);
+            a2 = fir_mac_f64x4(a2, load_f64x4(x, bl + 8) + load_f64x4(x, br + 8), vw);
+            a3 = fir_mac_f64x4(a3, load_f64x4(x, bl + 12) + load_f64x4(x, br + 12), vw);
+            k += 1;
+        }
+        store_f64x4(out, j, a0);
+        store_f64x4(out, j + 4, a1);
+        store_f64x4(out, j + 8, a2);
+        store_f64x4(out, j + 12, a3);
+        j += 16;
+    }
+    let limit4 = if n_out >= 4 { n_out - 3 } else { 0 };
+    while j < limit4 {
+        let c = j + r;
+        let mut acc = load_f64x4(x, c) * vwc;
+        let mut k: usize = 0;
+        while k < r {
+            let bl = j + k;
+            let br = j + (r2 - k);
+            let vsum = load_f64x4(x, bl) + load_f64x4(x, br);
+            let vw = f64x4::splat(w_half[k]);
+            acc = fir_mac_f64x4(acc, vsum, vw);
+            k += 1;
+        }
+        store_f64x4(out, j, acc);
+        j += 4;
+    }
+    while j < n_out {
+        let mut acc = mul64(x[j + r], w_center);
+        let mut k: usize = 0;
+        while k < r {
+            let sum = add64(x[j + k], x[j + (r2 - k)]);
+            acc = fir_mac64(acc, sum, w_half[k]);
+            k += 1;
+        }
+        out[j] = acc;
+        j += 1;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) 4-line simultaneous causal 1-pole B-spline IIR (`ni_splines.c`).
+#[inline(never)]
+pub fn spline_causal_bank4_f64_opt(pole: f64, data: &mut [[f64; 4]])
+    ensures data_len { length data.new ≡ length data.old }
+    ensures elems {
+        (k : ℕ) (ch : ℕ) → k < length data.old → ch < 4 →
+            canonicalize (specs.frame_ch data.new k ch)
+            ≡ specs.spline_causal_ch64 pole data.old ch k
+    }
+{
+    let n = data.len();
+    if n == 0 {
+        return;
+    }
+    let vp = f64x4::splat(pole);
+    let mut prev = f64x4::from_array(data[0]);
+    let mut i: usize = 0;
+    while i + 1 < n {
+        let next_i = i + 1;
+        let cur = f64x4::from_array(data[next_i]);
+        prev = cur + vp * prev;
+        data[next_i] = prev.to_array();
+        i = next_i;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) 4-line simultaneous anticausal 1-pole B-spline IIR (`ni_splines.c`).
+#[inline(never)]
+pub fn spline_anticausal_bank4_f64_opt(pole: f64, data: &mut [[f64; 4]])
+    ensures data_len { length data.new ≡ length data.old }
+    ensures elems {
+        (k : ℕ) (ch : ℕ) → k < length data.old → ch < 4 →
+            canonicalize (specs.frame_ch data.new (length data.old - 1 - k) ch)
+            ≡ specs.spline_anticausal_ch64 pole data.old ch (length data.old) k
+    }
+{
+    let n = data.len();
+    if n == 0 {
+        return;
+    }
+    let vp = f64x4::splat(pole);
+    let last = n - 1;
+    let mut next = f64x4::from_array(data[last]);
+    let mut t: usize = 0;
+    while t + 1 < n {
+        let next_t = t + 1;
+        let idx = last - next_t;
+        let cur = f64x4::from_array(data[idx]);
+        next = vp * (next - cur);
+        data[idx] = next.to_array();
+        t = next_t;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) batched cubic Horner evaluation (`_ppoly.pyx`, 0 ULP exact).
+#[inline(never)]
+pub fn horner_cubic_f64_opt(
+    c0: &[f64],
+    c1: &[f64],
+    c2: &[f64],
+    c3: &[f64],
+    t: &[f64],
+    out: &mut [f64],
+)
+    requires { length c0.now ≡ length out.old }
+    requires { length c1.now ≡ length out.old }
+    requires { length c2.now ≡ length out.old }
+    requires { length c3.now ≡ length out.old }
+    requires { length t.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.horner_cubic64
+                (get_or c0.now k canonical_nan) (get_or c1.now k canonical_nan)
+                (get_or c2.now k canonical_nan) (get_or c3.now k canonical_nan)
+                (get_or t.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit = if n >= 4 { n - 3 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit {
+        let vc0 = f64x4::from_array([c0[i], c0[i + 1], c0[i + 2], c0[i + 3]]);
+        let vc1 = f64x4::from_array([c1[i], c1[i + 1], c1[i + 2], c1[i + 3]]);
+        let vc2 = f64x4::from_array([c2[i], c2[i + 1], c2[i + 2], c2[i + 3]]);
+        let vc3 = f64x4::from_array([c3[i], c3[i + 1], c3[i + 2], c3[i + 3]]);
+        let vt = f64x4::from_array([t[i], t[i + 1], t[i + 2], t[i + 3]]);
+        let a1 = vc0 * vt + vc1;
+        let a2 = a1 * vt + vc2;
+        let a3 = a2 * vt + vc3;
+        let arr = a3.to_array();
+        out[i] = arr[0];
+        out[i + 1] = arr[1];
+        out[i + 2] = arr[2];
+        out[i + 3] = arr[3];
+        i += 4;
+    }
+    while i < n {
+        let ti = t[i];
+        let a1 = add64(mul64(c0[i], ti), c1[i]);
+        let a2 = add64(mul64(a1, ti), c2[i]);
+        out[i] = add64(mul64(a2, ti), c3[i]);
+        i += 1;
+    }
+}
+
+// ============================================================================
+// Stockham mixed radix-4 / radix-8 AVX2 (`f64x4`) FFT kernels (Regime B, 0 ULP)
+// ============================================================================
+
+/// Contiguous 8-wide `f32x8` slice load helper.
+#[inline(always)]
+fn load_f32x8(src: &[f32], base: usize) -> f32x8
+    requires { base + 8 ≤ length src.now }
+    ensures lanes {
+        (l : ℕ) → l < 8 → specs.lane_f32 result l ≡ get_or src.now (base + l) canonical_nan
+    }
+{
+    f32x8::from_array([
+        src[base],
+        src[base + 1],
+        src[base + 2],
+        src[base + 3],
+        src[base + 4],
+        src[base + 5],
+        src[base + 6],
+        src[base + 7],
+    ])
+}
+
+/// Contiguous 8-wide `f32x8` slice store helper with `hit`/`miss` postconditions.
+#[inline(always)]
+fn store_f32x8(dst: &mut [f32], base: usize, v: f32x8)
+    requires { base + 8 ≤ length dst.old }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures hit {
+        (l : ℕ) → l < 8 →
+            canonicalize (get_or dst.new (base + l) canonical_nan) ≡ specs.clane_f32 v l
+    }
+    ensures miss {
+        (idx : ℕ) → idx < length dst.old → (idx < base) ⊎ (base + 8 ≤ idx) →
+            get_or dst.new idx canonical_nan ≡ get_or dst.old idx canonical_nan
+    }
+{
+    let arr = v.to_array();
+    dst[base] = arr[0];
+    dst[base + 1] = arr[1];
+    dst[base + 2] = arr[2];
+    dst[base + 3] = arr[3];
+    dst[base + 4] = arr[4];
+    dst[base + 5] = arr[5];
+    dst[base + 6] = arr[6];
+    dst[base + 7] = arr[7];
+}
+
+/// Contiguous 4-wide `f64x4` slice load helper.
+#[inline(always)]
+fn load_f64x4(src: &[f64], base: usize) -> f64x4
+    requires { base + 4 ≤ length src.now }
+    ensures lanes {
+        (l : ℕ) → l < 4 → specs.lane_f64 result l ≡ get_or src.now (base + l) canonical_nan
+    }
+{
+    f64x4::from_array([src[base], src[base + 1], src[base + 2], src[base + 3]])
+}
+
+/// Contiguous 4-wide `f64x4` slice store helper with `hit`/`miss` postconditions.
+#[inline(always)]
+fn store_f64x4(dst: &mut [f64], base: usize, v: f64x4)
+    requires { base + 4 ≤ length dst.old }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures hit {
+        (l : ℕ) → l < 4 →
+            canonicalize (get_or dst.new (base + l) canonical_nan) ≡ specs.clane_f64 v l
+    }
+    ensures miss {
+        (idx : ℕ) → idx < length dst.old → (idx < base) ⊎ (base + 4 ≤ idx) →
+            get_or dst.new idx canonical_nan ≡ get_or dst.old idx canonical_nan
+    }
+{
+    let arr = v.to_array();
+    dst[base] = arr[0];
+    dst[base + 1] = arr[1];
+    dst[base + 2] = arr[2];
+    dst[base + 3] = arr[3];
+}
+
+/// 256-bit AVX2 (`f64x4`) twiddle-free radix-4 DFT butterfly (`0 ULP` exact).
+#[inline(always)]
+fn radix4_notwiddle_f64x4(
+    t0r: f64x4, t0i: f64x4,
+    t1r: f64x4, t1i: f64x4,
+    t2r: f64x4, t2i: f64x4,
+    t3r: f64x4, t3i: f64x4,
+    s: f64, ns: f64,
+) -> (f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4)
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            ( specs.clane_f64 result.0 l, specs.clane_f64 result.1 l
+            , specs.clane_f64 result.2 l, specs.clane_f64 result.3 l
+            , specs.clane_f64 result.4 l, specs.clane_f64 result.5 l
+            , specs.clane_f64 result.6 l, specs.clane_f64 result.7 l )
+            ≡ specs.radix4_notwiddle64
+                (specs.lane_f64 t0r l) (specs.lane_f64 t0i l)
+                (specs.lane_f64 t1r l) (specs.lane_f64 t1i l)
+                (specs.lane_f64 t2r l) (specs.lane_f64 t2i l)
+                (specs.lane_f64 t3r l) (specs.lane_f64 t3i l)
+                s ns
+    }
+{
+    let vs = f64x4::splat(s);
+    let vns = f64x4::splat(ns);
+    let a0r = t0r + t2r;
+    let a0i = t0i + t2i;
+    let a1r = t0r - t2r;
+    let a1i = t0i - t2i;
+    let a2r = t1r + t3r;
+    let a2i = t1i + t3i;
+    let a3r = t1r - t3r;
+    let a3i = t1i - t3i;
+    let d3r = vns * a3i;
+    let d3i = vs * a3r;
+    (
+        a0r + a2r, a0i + a2i,
+        a1r + d3r, a1i + d3i,
+        a0r - a2r, a0i - a2i,
+        a1r - d3r, a1i - d3i,
+    )
+}
+
+/// 256-bit AVX2 (`f64x4`) twiddle-free radix-8 DFT butterfly (`0 ULP` exact).
+#[inline(always)]
+fn radix8_notwiddle_f64x4(
+    t0r: f64x4, t0i: f64x4,
+    t1r: f64x4, t1i: f64x4,
+    t2r: f64x4, t2i: f64x4,
+    t3r: f64x4, t3i: f64x4,
+    t4r: f64x4, t4i: f64x4,
+    t5r: f64x4, t5i: f64x4,
+    t6r: f64x4, t6i: f64x4,
+    t7r: f64x4, t7i: f64x4,
+    s: f64, ns: f64, c8: f64,
+) -> (
+    (f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4),
+    (f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4),
+)
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            ( ( specs.clane_f64 result.0.0 l, specs.clane_f64 result.0.1 l
+              , specs.clane_f64 result.0.2 l, specs.clane_f64 result.0.3 l
+              , specs.clane_f64 result.0.4 l, specs.clane_f64 result.0.5 l
+              , specs.clane_f64 result.0.6 l, specs.clane_f64 result.0.7 l )
+            , ( specs.clane_f64 result.1.0 l, specs.clane_f64 result.1.1 l
+              , specs.clane_f64 result.1.2 l, specs.clane_f64 result.1.3 l
+              , specs.clane_f64 result.1.4 l, specs.clane_f64 result.1.5 l
+              , specs.clane_f64 result.1.6 l, specs.clane_f64 result.1.7 l ) )
+            ≡ specs.radix8_notwiddle64
+                (specs.lane_f64 t0r l) (specs.lane_f64 t0i l)
+                (specs.lane_f64 t1r l) (specs.lane_f64 t1i l)
+                (specs.lane_f64 t2r l) (specs.lane_f64 t2i l)
+                (specs.lane_f64 t3r l) (specs.lane_f64 t3i l)
+                (specs.lane_f64 t4r l) (specs.lane_f64 t4i l)
+                (specs.lane_f64 t5r l) (specs.lane_f64 t5i l)
+                (specs.lane_f64 t6r l) (specs.lane_f64 t6i l)
+                (specs.lane_f64 t7r l) (specs.lane_f64 t7i l)
+                s ns c8
+    }
+{
+    let vs = f64x4::splat(s);
+    let vns = f64x4::splat(ns);
+    let vc8 = f64x4::splat(c8);
+    let (e0r, e0i, e1r, e1i, e2r, e2i, e3r, e3i) =
+        radix4_notwiddle_f64x4(t0r, t0i, t2r, t2i, t4r, t4i, t6r, t6i, s, ns);
+    let (o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i) =
+        radix4_notwiddle_f64x4(t1r, t1i, t3r, t3i, t5r, t5i, t7r, t7i, s, ns);
+    let u0r = o0r;
+    let u0i = o0i;
+    let u1r = vc8 * (o1r + vns * o1i);
+    let u1i = vc8 * (o1i + vs * o1r);
+    let u2r = vns * o2i;
+    let u2i = vs * o2r;
+    let u3r = vc8 * (vns * o3i - o3r);
+    let u3i = vc8 * (vs * o3r - o3i);
+    (
+        (
+            e0r + u0r, e0i + u0i,
+            e1r + u1r, e1i + u1i,
+            e2r + u2r, e2i + u2i,
+            e3r + u3r, e3i + u3i,
+        ),
+        (
+            e0r - u0r, e0i - u0i,
+            e1r - u1r, e1i - u1i,
+            e2r - u2r, e2i - u2i,
+            e3r - u3r, e3i - u3i,
+        ),
+    )
+}
+
+/// 256-bit AVX2 (`f64x4`) Stockham radix-4 group pass (`m = 4 * m4`), `0 ULP` exact.
+#[inline(never)]
+pub fn fft_stockham_radix4_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 3 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 3 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 16 * m4 }
+    requires { length out_i.old ≡ 16 * m4 }
+    requires { length wr.now ≡ 12 * m4 }
+    requires { length wi.now ≡ 12 * m4 }
+    ensures out_r_len { length out_r.new ≡ 16 * m4 }
+    ensures out_i_len { length out_i.new ≡ 16 * m4 }
+    ensures elems {
+        (k : ℕ) → k < 4 * m4 →
+            ( canonicalize (get_or out_r.new k canonical_nan)
+            , canonicalize (get_or out_i.new k canonical_nan)
+            , canonicalize (get_or out_r.new (4 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_i.new (4 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_r.new (8 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_i.new (8 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_r.new (12 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_i.new (12 * m4 + k) canonical_nan) )
+            ≡ specs.radix4_group_elem64 in_r.now in_i.now wr.now wi.now (4 * m4) qm k s ns
+    }
+{
+    let m = m4 + m4 + m4 + m4;
+    let m2 = m + m;
+    let m3 = m2 + m;
+    let qm2 = qm + qm;
+    let qm3 = qm2 + qm;
+    let mut j4: usize = 0;
+    while j4 < m4 {
+        let j = j4 + j4 + j4 + j4;
+        let x0r = load_f64x4(in_r, j);
+        let x0i = load_f64x4(in_i, j);
+        let (t1r, t1i) = cmul_f64x4(
+            load_f64x4(in_r, qm + j), load_f64x4(in_i, qm + j),
+            load_f64x4(wr, j), load_f64x4(wi, j),
+        );
+        let (t2r, t2i) = cmul_f64x4(
+            load_f64x4(in_r, qm2 + j), load_f64x4(in_i, qm2 + j),
+            load_f64x4(wr, m + j), load_f64x4(wi, m + j),
+        );
+        let (t3r, t3i) = cmul_f64x4(
+            load_f64x4(in_r, qm3 + j), load_f64x4(in_i, qm3 + j),
+            load_f64x4(wr, m2 + j), load_f64x4(wi, m2 + j),
+        );
+        let (y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i) =
+            radix4_notwiddle_f64x4(x0r, x0i, t1r, t1i, t2r, t2i, t3r, t3i, s, ns);
+        store_f64x4(out_r, j, y0r);
+        store_f64x4(out_r, m + j, y1r);
+        store_f64x4(out_r, m2 + j, y2r);
+        store_f64x4(out_r, m3 + j, y3r);
+        store_f64x4(out_i, j, y0i);
+        store_f64x4(out_i, m + j, y1i);
+        store_f64x4(out_i, m2 + j, y2i);
+        store_f64x4(out_i, m3 + j, y3i);
+        j4 += 1;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) Stockham radix-8 group pass (`m = 4 * m4`), `0 ULP` exact.
+#[inline(never)]
+pub fn fft_stockham_radix8_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    s: f64,
+    ns: f64,
+    c8: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 7 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 7 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 32 * m4 }
+    requires { length out_i.old ≡ 32 * m4 }
+    requires { length wr.now ≡ 28 * m4 }
+    requires { length wi.now ≡ 28 * m4 }
+    ensures out_r_len { length out_r.new ≡ 32 * m4 }
+    ensures out_i_len { length out_i.new ≡ 32 * m4 }
+    ensures elems {
+        (k : ℕ) → k < 4 * m4 →
+            ( ( canonicalize (get_or out_r.new k canonical_nan)
+              , canonicalize (get_or out_i.new k canonical_nan)
+              , canonicalize (get_or out_r.new (4 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (4 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (12 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (12 * m4 + k) canonical_nan) )
+            , ( canonicalize (get_or out_r.new (16 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (16 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (20 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (20 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (24 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (24 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (28 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (28 * m4 + k) canonical_nan) ) )
+            ≡ specs.radix8_group_elem64 in_r.now in_i.now wr.now wi.now (4 * m4) qm k s ns c8
+    }
+{
+    let m = m4 + m4 + m4 + m4;
+    let m2 = m + m;
+    let m3 = m2 + m;
+    let m4s = m3 + m;
+    let m5 = m4s + m;
+    let m6 = m5 + m;
+    let m7 = m6 + m;
+    let qm2 = qm + qm;
+    let qm3 = qm2 + qm;
+    let qm4 = qm3 + qm;
+    let qm5 = qm4 + qm;
+    let qm6 = qm5 + qm;
+    let qm7 = qm6 + qm;
+    let mut j4: usize = 0;
+    while j4 < m4 {
+        let j = j4 + j4 + j4 + j4;
+        let x0r = load_f64x4(in_r, j);
+        let x0i = load_f64x4(in_i, j);
+        let (t1r, t1i) = cmul_f64x4(
+            load_f64x4(in_r, qm + j), load_f64x4(in_i, qm + j),
+            load_f64x4(wr, j), load_f64x4(wi, j),
+        );
+        let (t2r, t2i) = cmul_f64x4(
+            load_f64x4(in_r, qm2 + j), load_f64x4(in_i, qm2 + j),
+            load_f64x4(wr, m + j), load_f64x4(wi, m + j),
+        );
+        let (t3r, t3i) = cmul_f64x4(
+            load_f64x4(in_r, qm3 + j), load_f64x4(in_i, qm3 + j),
+            load_f64x4(wr, m2 + j), load_f64x4(wi, m2 + j),
+        );
+        let (t4r, t4i) = cmul_f64x4(
+            load_f64x4(in_r, qm4 + j), load_f64x4(in_i, qm4 + j),
+            load_f64x4(wr, m3 + j), load_f64x4(wi, m3 + j),
+        );
+        let (t5r, t5i) = cmul_f64x4(
+            load_f64x4(in_r, qm5 + j), load_f64x4(in_i, qm5 + j),
+            load_f64x4(wr, m4s + j), load_f64x4(wi, m4s + j),
+        );
+        let (t6r, t6i) = cmul_f64x4(
+            load_f64x4(in_r, qm6 + j), load_f64x4(in_i, qm6 + j),
+            load_f64x4(wr, m5 + j), load_f64x4(wi, m5 + j),
+        );
+        let (t7r, t7i) = cmul_f64x4(
+            load_f64x4(in_r, qm7 + j), load_f64x4(in_i, qm7 + j),
+            load_f64x4(wr, m6 + j), load_f64x4(wi, m6 + j),
+        );
+        let (
+            (y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i),
+            (y4r, y4i, y5r, y5i, y6r, y6i, y7r, y7i),
+        ) = radix8_notwiddle_f64x4(
+            x0r, x0i, t1r, t1i, t2r, t2i, t3r, t3i,
+            t4r, t4i, t5r, t5i, t6r, t6i, t7r, t7i,
+            s, ns, c8,
+        );
+        store_f64x4(out_r, j, y0r);
+        store_f64x4(out_r, m + j, y1r);
+        store_f64x4(out_r, m2 + j, y2r);
+        store_f64x4(out_r, m3 + j, y3r);
+        store_f64x4(out_r, m4s + j, y4r);
+        store_f64x4(out_r, m5 + j, y5r);
+        store_f64x4(out_r, m6 + j, y6r);
+        store_f64x4(out_r, m7 + j, y7r);
+        store_f64x4(out_i, j, y0i);
+        store_f64x4(out_i, m + j, y1i);
+        store_f64x4(out_i, m2 + j, y2i);
+        store_f64x4(out_i, m3 + j, y3i);
+        store_f64x4(out_i, m4s + j, y4i);
+        store_f64x4(out_i, m5 + j, y5i);
+        store_f64x4(out_i, m6 + j, y6i);
+        store_f64x4(out_i, m7 + j, y7i);
+        j4 += 1;
+    }
+}
+
+/// Stride-8 column store helper for 4×8 transposed Stockham `m = 1` radix-8 output.
+#[inline(always)]
+fn store_col8_f64x4(dst: &mut [f64], base: usize, col: usize, v: f64x4)
+    requires { col < 8 }
+    requires { base + 32 ≤ length dst.old }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures hit {
+        (l : ℕ) → l < 4 →
+            canonicalize (get_or dst.new (base + 8 * l + col) canonical_nan) ≡ specs.clane_f64 v l
+    }
+    ensures miss_block {
+        (idx : ℕ) → idx < length dst.old → (idx < base) ⊎ (base + 32 ≤ idx) →
+            get_or dst.new idx canonical_nan ≡ get_or dst.old idx canonical_nan
+    }
+    ensures miss_col {
+        (l : ℕ) (c : ℕ) → l < 4 → c < 8 → (c < col) ⊎ (col < c) →
+            get_or dst.new (base + 8 * l + c) canonical_nan
+            ≡ get_or dst.old (base + 8 * l + c) canonical_nan
+    }
+{
+    let arr = v.to_array();
+    dst[base + col] = arr[0];
+    dst[base + 8 + col] = arr[1];
+    dst[base + 16 + col] = arr[2];
+    dst[base + 24 + col] = arr[3];
+}
+
+/// 256-bit AVX2 (`f64x4`) Stockham Stage-0 (`m = 1`) radix-8 pass (`q = 4 * q4`, `N = 32 * q4`), `0 ULP` exact.
+#[inline(never)]
+pub fn fft_stockham_radix8_m1_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    q4: usize,
+    s: f64,
+    ns: f64,
+    c8: f64,
+)
+    requires { 32 * q4 ≤ length in_r.now }
+    requires { 32 * q4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 32 * q4 }
+    requires { length out_i.old ≡ 32 * q4 }
+    ensures out_r_len { length out_r.new ≡ 32 * q4 }
+    ensures out_i_len { length out_i.new ≡ 32 * q4 }
+    ensures elems {
+        (k : ℕ) → k < 4 * q4 →
+            ( ( canonicalize (get_or out_r.new (8 * k) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * k + 1) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k + 1) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * k + 2) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k + 2) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * k + 3) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k + 3) canonical_nan) )
+            , ( canonicalize (get_or out_r.new (8 * k + 4) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k + 4) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * k + 5) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k + 5) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * k + 6) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k + 6) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * k + 7) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * k + 7) canonical_nan) ) )
+            ≡ specs.radix8_notwiddle64
+                (get_or in_r.now k canonical_nan) (get_or in_i.now k canonical_nan)
+                (get_or in_r.now (4 * q4 + k) canonical_nan) (get_or in_i.now (4 * q4 + k) canonical_nan)
+                (get_or in_r.now (8 * q4 + k) canonical_nan) (get_or in_i.now (8 * q4 + k) canonical_nan)
+                (get_or in_r.now (12 * q4 + k) canonical_nan) (get_or in_i.now (12 * q4 + k) canonical_nan)
+                (get_or in_r.now (16 * q4 + k) canonical_nan) (get_or in_i.now (16 * q4 + k) canonical_nan)
+                (get_or in_r.now (20 * q4 + k) canonical_nan) (get_or in_i.now (20 * q4 + k) canonical_nan)
+                (get_or in_r.now (24 * q4 + k) canonical_nan) (get_or in_i.now (24 * q4 + k) canonical_nan)
+                (get_or in_r.now (28 * q4 + k) canonical_nan) (get_or in_i.now (28 * q4 + k) canonical_nan)
+                s ns c8
+    }
+{
+    let q = q4 + q4 + q4 + q4;
+    let q2 = q + q;
+    let q3 = q2 + q;
+    let q4s = q3 + q;
+    let q5 = q4s + q;
+    let q6 = q5 + q;
+    let q7 = q6 + q;
+    let mut k4: usize = 0;
+    while k4 < q4 {
+        let k = k4 + k4 + k4 + k4;
+        let x0r = load_f64x4(in_r, k);
+        let x0i = load_f64x4(in_i, k);
+        let x1r = load_f64x4(in_r, q + k);
+        let x1i = load_f64x4(in_i, q + k);
+        let x2r = load_f64x4(in_r, q2 + k);
+        let x2i = load_f64x4(in_i, q2 + k);
+        let x3r = load_f64x4(in_r, q3 + k);
+        let x3i = load_f64x4(in_i, q3 + k);
+        let x4r = load_f64x4(in_r, q4s + k);
+        let x4i = load_f64x4(in_i, q4s + k);
+        let x5r = load_f64x4(in_r, q5 + k);
+        let x5i = load_f64x4(in_i, q5 + k);
+        let x6r = load_f64x4(in_r, q6 + k);
+        let x6i = load_f64x4(in_i, q6 + k);
+        let x7r = load_f64x4(in_r, q7 + k);
+        let x7i = load_f64x4(in_i, q7 + k);
+        let (
+            (y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i),
+            (y4r, y4i, y5r, y5i, y6r, y6i, y7r, y7i),
+        ) = radix8_notwiddle_f64x4(
+            x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i,
+            x4r, x4i, x5r, x5i, x6r, x6i, x7r, x7i,
+            s, ns, c8,
+        );
+        let base = k * 8;
+        store_col8_f64x4(out_r, base, 0, y0r);
+        store_col8_f64x4(out_r, base, 1, y1r);
+        store_col8_f64x4(out_r, base, 2, y2r);
+        store_col8_f64x4(out_r, base, 3, y3r);
+        store_col8_f64x4(out_r, base, 4, y4r);
+        store_col8_f64x4(out_r, base, 5, y5r);
+        store_col8_f64x4(out_r, base, 6, y6r);
+        store_col8_f64x4(out_r, base, 7, y7r);
+        store_col8_f64x4(out_i, base, 0, y0i);
+        store_col8_f64x4(out_i, base, 1, y1i);
+        store_col8_f64x4(out_i, base, 2, y2i);
+        store_col8_f64x4(out_i, base, 3, y3i);
+        store_col8_f64x4(out_i, base, 4, y4i);
+        store_col8_f64x4(out_i, base, 5, y5i);
+        store_col8_f64x4(out_i, base, 6, y6i);
+        store_col8_f64x4(out_i, base, 7, y7i);
+        k4 += 1;
+    }
+}
+
+// ============================================================================
+// Multi-stream ILP-saturated IIR kernels (hiding Zen 4 12c DF2T & 6c 1-pole latency)
+// ============================================================================
+
+/// Dual-stream (`2 × f64x4` = 8-ch) fused 2-section SOS cascade (`4` concurrent feedback chains).
+#[inline(never)]
+pub fn sos_cascade2_bank4x2_f64_opt(
+    coeffs: &[f64; 10],
+    states_a: &mut [[f64; 4]; 4],
+    states_b: &mut [[f64; 4]; 4],
+    in_a: &[[f64; 4]],
+    in_b: &[[f64; 4]],
+    out_a: &mut [[f64; 4]],
+    out_b: &mut [[f64; 4]],
+)
+    requires { length in_b.now ≡ length in_a.now }
+    requires { length out_a.old ≡ length in_a.now }
+    requires { length out_b.old ≡ length in_a.now }
+    ensures out_a_len { length out_a.new ≡ length in_a.now }
+    ensures out_b_len { length out_b.new ≡ length in_a.now }
+    ensures samples_a {
+        (k : ℕ) (ch : ℕ) → k < length in_a.now → ch < 4 →
+            canonicalize (specs.frame_ch out_a.new k ch)
+            ≡ specs.sos2_ch_sample64
+                coeffs.now in_a.now ch
+                (specs.frame_ch states_a.old 0 ch) (specs.frame_ch states_a.old 1 ch)
+                (specs.frame_ch states_a.old 2 ch) (specs.frame_ch states_a.old 3 ch)
+                k
+    }
+    ensures samples_b {
+        (k : ℕ) (ch : ℕ) → k < length in_a.now → ch < 4 →
+            canonicalize (specs.frame_ch out_b.new k ch)
+            ≡ specs.sos2_ch_sample64
+                coeffs.now in_b.now ch
+                (specs.frame_ch states_b.old 0 ch) (specs.frame_ch states_b.old 1 ch)
+                (specs.frame_ch states_b.old 2 ch) (specs.frame_ch states_b.old 3 ch)
+                k
+    }
+{
+    let n = in_a.len();
+    let b0a = f64x4::splat(coeffs[0]); let b1a = f64x4::splat(coeffs[1]); let b2a = f64x4::splat(coeffs[2]);
+    let a1a = f64x4::splat(coeffs[3]); let a2a = f64x4::splat(coeffs[4]);
+    let b0b = f64x4::splat(coeffs[5]); let b1b = f64x4::splat(coeffs[6]); let b2b = f64x4::splat(coeffs[7]);
+    let a1b = f64x4::splat(coeffs[8]); let a2b = f64x4::splat(coeffs[9]);
+    let mut r1a0 = f64x4::from_array(states_a[0]); let mut r2a0 = f64x4::from_array(states_a[1]);
+    let mut r1b0 = f64x4::from_array(states_a[2]); let mut r2b0 = f64x4::from_array(states_a[3]);
+    let mut r1a1 = f64x4::from_array(states_b[0]); let mut r2a1 = f64x4::from_array(states_b[1]);
+    let mut r1b1 = f64x4::from_array(states_b[2]); let mut r2b1 = f64x4::from_array(states_b[3]);
+    let mut i: usize = 0;
+    while i < n {
+        let xa = f64x4::from_array(in_a[i]);
+        let xb = f64x4::from_array(in_b[i]);
+        let (y0a, nr1a0, nr2a0) = biquad_df2t_ma_f64x4(b0a, b1a, b2a, a1a, a2a, xa, r1a0, r2a0);
+        let (y0b, nr1a1, nr2a1) = biquad_df2t_ma_f64x4(b0a, b1a, b2a, a1a, a2a, xb, r1a1, r2a1);
+        let (y1a, nr1b0, nr2b0) = biquad_df2t_ma_f64x4(b0b, b1b, b2b, a1b, a2b, y0a, r1b0, r2b0);
+        let (y1b, nr1b1, nr2b1) = biquad_df2t_ma_f64x4(b0b, b1b, b2b, a1b, a2b, y0b, r1b1, r2b1);
+        r1a0 = nr1a0; r2a0 = nr2a0; r1b0 = nr1b0; r2b0 = nr2b0;
+        r1a1 = nr1a1; r2a1 = nr2a1; r1b1 = nr1b1; r2b1 = nr2b1;
+        out_a[i] = y1a.to_array();
+        out_b[i] = y1b.to_array();
+        i += 1;
+    }
+    states_a[0] = r1a0.to_array(); states_a[1] = r2a0.to_array();
+    states_a[2] = r1b0.to_array(); states_a[3] = r2b0.to_array();
+    states_b[0] = r1a1.to_array(); states_b[1] = r2a1.to_array();
+    states_b[2] = r1b1.to_array(); states_b[3] = r2b1.to_array();
+}
+
+/// Dual-stream (`2 × f32x8` = 16-ch) fused 2-section SOS cascade (`4` concurrent feedback chains).
+#[inline(never)]
+pub fn sos_cascade2_bank8x2_f32_opt(
+    coeffs: &[f32; 10],
+    states_a: &mut [[f32; 8]; 4],
+    states_b: &mut [[f32; 8]; 4],
+    in_a: &[[f32; 8]],
+    in_b: &[[f32; 8]],
+    out_a: &mut [[f32; 8]],
+    out_b: &mut [[f32; 8]],
+)
+    requires { length in_b.now ≡ length in_a.now }
+    requires { length out_a.old ≡ length in_a.now }
+    requires { length out_b.old ≡ length in_a.now }
+    ensures out_a_len { length out_a.new ≡ length in_a.now }
+    ensures out_b_len { length out_b.new ≡ length in_a.now }
+    ensures samples_a {
+        (k : ℕ) (ch : ℕ) → k < length in_a.now → ch < 8 →
+            canonicalize (specs.frame_ch out_a.new k ch)
+            ≡ specs.sos2_ch_sample32
+                coeffs.now in_a.now ch
+                (specs.frame_ch states_a.old 0 ch) (specs.frame_ch states_a.old 1 ch)
+                (specs.frame_ch states_a.old 2 ch) (specs.frame_ch states_a.old 3 ch)
+                k
+    }
+    ensures samples_b {
+        (k : ℕ) (ch : ℕ) → k < length in_a.now → ch < 8 →
+            canonicalize (specs.frame_ch out_b.new k ch)
+            ≡ specs.sos2_ch_sample32
+                coeffs.now in_b.now ch
+                (specs.frame_ch states_b.old 0 ch) (specs.frame_ch states_b.old 1 ch)
+                (specs.frame_ch states_b.old 2 ch) (specs.frame_ch states_b.old 3 ch)
+                k
+    }
+{
+    let n = in_a.len();
+    let b0a = f32x8::splat(coeffs[0]); let b1a = f32x8::splat(coeffs[1]); let b2a = f32x8::splat(coeffs[2]);
+    let a1a = f32x8::splat(coeffs[3]); let a2a = f32x8::splat(coeffs[4]);
+    let b0b = f32x8::splat(coeffs[5]); let b1b = f32x8::splat(coeffs[6]); let b2b = f32x8::splat(coeffs[7]);
+    let a1b = f32x8::splat(coeffs[8]); let a2b = f32x8::splat(coeffs[9]);
+    let mut r1a0 = f32x8::from_array(states_a[0]); let mut r2a0 = f32x8::from_array(states_a[1]);
+    let mut r1b0 = f32x8::from_array(states_a[2]); let mut r2b0 = f32x8::from_array(states_a[3]);
+    let mut r1a1 = f32x8::from_array(states_b[0]); let mut r2a1 = f32x8::from_array(states_b[1]);
+    let mut r1b1 = f32x8::from_array(states_b[2]); let mut r2b1 = f32x8::from_array(states_b[3]);
+    let mut i: usize = 0;
+    while i < n {
+        let xa = f32x8::from_array(in_a[i]);
+        let xb = f32x8::from_array(in_b[i]);
+        let (y0a, nr1a0, nr2a0) = biquad_df2t_ma_f32x8(b0a, b1a, b2a, a1a, a2a, xa, r1a0, r2a0);
+        let (y0b, nr1a1, nr2a1) = biquad_df2t_ma_f32x8(b0a, b1a, b2a, a1a, a2a, xb, r1a1, r2a1);
+        let (y1a, nr1b0, nr2b0) = biquad_df2t_ma_f32x8(b0b, b1b, b2b, a1b, a2b, y0a, r1b0, r2b0);
+        let (y1b, nr1b1, nr2b1) = biquad_df2t_ma_f32x8(b0b, b1b, b2b, a1b, a2b, y0b, r1b1, r2b1);
+        r1a0 = nr1a0; r2a0 = nr2a0; r1b0 = nr1b0; r2b0 = nr2b0;
+        r1a1 = nr1a1; r2a1 = nr2a1; r1b1 = nr1b1; r2b1 = nr2b1;
+        out_a[i] = y1a.to_array();
+        out_b[i] = y1b.to_array();
+        i += 1;
+    }
+    states_a[0] = r1a0.to_array(); states_a[1] = r2a0.to_array();
+    states_a[2] = r1b0.to_array(); states_a[3] = r2b0.to_array();
+    states_b[0] = r1a1.to_array(); states_b[1] = r2a1.to_array();
+    states_b[2] = r1b1.to_array(); states_b[3] = r2b1.to_array();
+}
+
+/// Quad-stream (`4 × f64x4` = 16-ch) biquad `lfilter` (`4` concurrent feedback chains, `0` spills).
+#[inline(never)]
+pub fn lfilter_biquad_bank4x4_f64_opt(
+    coeffs: &[f64; 5],
+    st0: &mut [[f64; 4]; 2],
+    st1: &mut [[f64; 4]; 2],
+    st2: &mut [[f64; 4]; 2],
+    st3: &mut [[f64; 4]; 2],
+    in0: &[[f64; 4]],
+    in1: &[[f64; 4]],
+    in2: &[[f64; 4]],
+    in3: &[[f64; 4]],
+    out0: &mut [[f64; 4]],
+    out1: &mut [[f64; 4]],
+    out2: &mut [[f64; 4]],
+    out3: &mut [[f64; 4]],
+)
+    requires { length in1.now ≡ length in0.now }
+    requires { length in2.now ≡ length in0.now }
+    requires { length in3.now ≡ length in0.now }
+    requires { length out0.old ≡ length in0.now }
+    requires { length out1.old ≡ length in0.now }
+    requires { length out2.old ≡ length in0.now }
+    requires { length out3.old ≡ length in0.now }
+    ensures out0_len { length out0.new ≡ length in0.now }
+    ensures out1_len { length out1.new ≡ length in0.now }
+    ensures out2_len { length out2.new ≡ length in0.now }
+    ensures out3_len { length out3.new ≡ length in0.now }
+    ensures samples0 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 4 →
+            canonicalize (specs.frame_ch out0.new k ch)
+            ≡ specs.lfilt_ch_sample64
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in0.now ch (specs.frame_ch st0.old 0 ch) (specs.frame_ch st0.old 1 ch) k
+    }
+    ensures samples1 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 4 →
+            canonicalize (specs.frame_ch out1.new k ch)
+            ≡ specs.lfilt_ch_sample64
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in1.now ch (specs.frame_ch st1.old 0 ch) (specs.frame_ch st1.old 1 ch) k
+    }
+    ensures samples2 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 4 →
+            canonicalize (specs.frame_ch out2.new k ch)
+            ≡ specs.lfilt_ch_sample64
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in2.now ch (specs.frame_ch st2.old 0 ch) (specs.frame_ch st2.old 1 ch) k
+    }
+    ensures samples3 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 4 →
+            canonicalize (specs.frame_ch out3.new k ch)
+            ≡ specs.lfilt_ch_sample64
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in3.now ch (specs.frame_ch st3.old 0 ch) (specs.frame_ch st3.old 1 ch) k
+    }
+{
+    let n = in0.len();
+    let b0 = f64x4::splat(coeffs[0]); let b1 = f64x4::splat(coeffs[1]); let b2 = f64x4::splat(coeffs[2]);
+    let a1 = f64x4::splat(coeffs[3]); let a2 = f64x4::splat(coeffs[4]);
+    let mut s10 = f64x4::from_array(st0[0]); let mut s20 = f64x4::from_array(st0[1]);
+    let mut s11 = f64x4::from_array(st1[0]); let mut s21 = f64x4::from_array(st1[1]);
+    let mut s12 = f64x4::from_array(st2[0]); let mut s22 = f64x4::from_array(st2[1]);
+    let mut s13 = f64x4::from_array(st3[0]); let mut s23 = f64x4::from_array(st3[1]);
+    let mut i: usize = 0;
+    while i < n {
+        let x0 = f64x4::from_array(in0[i]);
+        let x1 = f64x4::from_array(in1[i]);
+        let x2 = f64x4::from_array(in2[i]);
+        let x3 = f64x4::from_array(in3[i]);
+        let (y0, ns10, ns20) = biquad_df2t_f64x4(b0, b1, b2, a1, a2, x0, s10, s20);
+        let (y1, ns11, ns21) = biquad_df2t_f64x4(b0, b1, b2, a1, a2, x1, s11, s21);
+        let (y2, ns12, ns22) = biquad_df2t_f64x4(b0, b1, b2, a1, a2, x2, s12, s22);
+        let (y3, ns13, ns23) = biquad_df2t_f64x4(b0, b1, b2, a1, a2, x3, s13, s23);
+        s10 = ns10; s20 = ns20; s11 = ns11; s21 = ns21;
+        s12 = ns12; s22 = ns22; s13 = ns13; s23 = ns23;
+        out0[i] = y0.to_array();
+        out1[i] = y1.to_array();
+        out2[i] = y2.to_array();
+        out3[i] = y3.to_array();
+        i += 1;
+    }
+    st0[0] = s10.to_array(); st0[1] = s20.to_array();
+    st1[0] = s11.to_array(); st1[1] = s21.to_array();
+    st2[0] = s12.to_array(); st2[1] = s22.to_array();
+    st3[0] = s13.to_array(); st3[1] = s23.to_array();
+}
+
+/// Quad-stream (`4 × f32x8` = 32-ch) biquad `lfilter` (`4` concurrent feedback chains, `0` spills).
+#[inline(never)]
+pub fn lfilter_biquad_bank8x4_f32_opt(
+    coeffs: &[f32; 5],
+    st0: &mut [[f32; 8]; 2],
+    st1: &mut [[f32; 8]; 2],
+    st2: &mut [[f32; 8]; 2],
+    st3: &mut [[f32; 8]; 2],
+    in0: &[[f32; 8]],
+    in1: &[[f32; 8]],
+    in2: &[[f32; 8]],
+    in3: &[[f32; 8]],
+    out0: &mut [[f32; 8]],
+    out1: &mut [[f32; 8]],
+    out2: &mut [[f32; 8]],
+    out3: &mut [[f32; 8]],
+)
+    requires { length in1.now ≡ length in0.now }
+    requires { length in2.now ≡ length in0.now }
+    requires { length in3.now ≡ length in0.now }
+    requires { length out0.old ≡ length in0.now }
+    requires { length out1.old ≡ length in0.now }
+    requires { length out2.old ≡ length in0.now }
+    requires { length out3.old ≡ length in0.now }
+    ensures out0_len { length out0.new ≡ length in0.now }
+    ensures out1_len { length out1.new ≡ length in0.now }
+    ensures out2_len { length out2.new ≡ length in0.now }
+    ensures out3_len { length out3.new ≡ length in0.now }
+    ensures samples0 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 8 →
+            canonicalize (specs.frame_ch out0.new k ch)
+            ≡ specs.lfilt_ch_sample32
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in0.now ch (specs.frame_ch st0.old 0 ch) (specs.frame_ch st0.old 1 ch) k
+    }
+    ensures samples1 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 8 →
+            canonicalize (specs.frame_ch out1.new k ch)
+            ≡ specs.lfilt_ch_sample32
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in1.now ch (specs.frame_ch st1.old 0 ch) (specs.frame_ch st1.old 1 ch) k
+    }
+    ensures samples2 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 8 →
+            canonicalize (specs.frame_ch out2.new k ch)
+            ≡ specs.lfilt_ch_sample32
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in2.now ch (specs.frame_ch st2.old 0 ch) (specs.frame_ch st2.old 1 ch) k
+    }
+    ensures samples3 {
+        (k : ℕ) (ch : ℕ) → k < length in0.now → ch < 8 →
+            canonicalize (specs.frame_ch out3.new k ch)
+            ≡ specs.lfilt_ch_sample32
+                (get_or coeffs.now 0 canonical_nan) (get_or coeffs.now 1 canonical_nan)
+                (get_or coeffs.now 2 canonical_nan) (get_or coeffs.now 3 canonical_nan)
+                (get_or coeffs.now 4 canonical_nan)
+                in3.now ch (specs.frame_ch st3.old 0 ch) (specs.frame_ch st3.old 1 ch) k
+    }
+{
+    let n = in0.len();
+    let b0 = f32x8::splat(coeffs[0]); let b1 = f32x8::splat(coeffs[1]); let b2 = f32x8::splat(coeffs[2]);
+    let a1 = f32x8::splat(coeffs[3]); let a2 = f32x8::splat(coeffs[4]);
+    let mut s10 = f32x8::from_array(st0[0]); let mut s20 = f32x8::from_array(st0[1]);
+    let mut s11 = f32x8::from_array(st1[0]); let mut s21 = f32x8::from_array(st1[1]);
+    let mut s12 = f32x8::from_array(st2[0]); let mut s22 = f32x8::from_array(st2[1]);
+    let mut s13 = f32x8::from_array(st3[0]); let mut s23 = f32x8::from_array(st3[1]);
+    let mut i: usize = 0;
+    while i < n {
+        let x0 = f32x8::from_array(in0[i]);
+        let x1 = f32x8::from_array(in1[i]);
+        let x2 = f32x8::from_array(in2[i]);
+        let x3 = f32x8::from_array(in3[i]);
+        let (y0, ns10, ns20) = biquad_df2t_f32x8(b0, b1, b2, a1, a2, x0, s10, s20);
+        let (y1, ns11, ns21) = biquad_df2t_f32x8(b0, b1, b2, a1, a2, x1, s11, s21);
+        let (y2, ns12, ns22) = biquad_df2t_f32x8(b0, b1, b2, a1, a2, x2, s12, s22);
+        let (y3, ns13, ns23) = biquad_df2t_f32x8(b0, b1, b2, a1, a2, x3, s13, s23);
+        s10 = ns10; s20 = ns20; s11 = ns11; s21 = ns21;
+        s12 = ns12; s22 = ns22; s13 = ns13; s23 = ns23;
+        out0[i] = y0.to_array();
+        out1[i] = y1.to_array();
+        out2[i] = y2.to_array();
+        out3[i] = y3.to_array();
+        i += 1;
+    }
+    st0[0] = s10.to_array(); st0[1] = s20.to_array();
+    st1[0] = s11.to_array(); st1[1] = s21.to_array();
+    st2[0] = s12.to_array(); st2[1] = s22.to_array();
+    st3[0] = s13.to_array(); st3[1] = s23.to_array();
+}
+
+/// Quad-stream (`4 × f64x4` = 16-line) causal 1-pole B-spline IIR (`4` concurrent chains, `0` spills).
+#[inline(never)]
+pub fn spline_causal_bank4x4_f64_opt(
+    pole: f64,
+    d0: &mut [[f64; 4]],
+    d1: &mut [[f64; 4]],
+    d2: &mut [[f64; 4]],
+    d3: &mut [[f64; 4]],
+)
+    requires { length d1.old ≡ length d0.old }
+    requires { length d2.old ≡ length d0.old }
+    requires { length d3.old ≡ length d0.old }
+    ensures d0_len { length d0.new ≡ length d0.old }
+    ensures d1_len { length d1.new ≡ length d0.old }
+    ensures d2_len { length d2.new ≡ length d0.old }
+    ensures d3_len { length d3.new ≡ length d0.old }
+    ensures elems0 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d0.new k ch) ≡ specs.spline_causal_ch64 pole d0.old ch k
+    }
+    ensures elems1 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d1.new k ch) ≡ specs.spline_causal_ch64 pole d1.old ch k
+    }
+    ensures elems2 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d2.new k ch) ≡ specs.spline_causal_ch64 pole d2.old ch k
+    }
+    ensures elems3 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d3.new k ch) ≡ specs.spline_causal_ch64 pole d3.old ch k
+    }
+{
+    let n = d0.len();
+    if n == 0 {
+        return;
+    }
+    let vp = f64x4::splat(pole);
+    let mut p0 = f64x4::from_array(d0[0]);
+    let mut p1 = f64x4::from_array(d1[0]);
+    let mut p2 = f64x4::from_array(d2[0]);
+    let mut p3 = f64x4::from_array(d3[0]);
+    let mut i: usize = 0;
+    while i + 1 < n {
+        let next_i = i + 1;
+        let c0 = f64x4::from_array(d0[next_i]);
+        let c1 = f64x4::from_array(d1[next_i]);
+        let c2 = f64x4::from_array(d2[next_i]);
+        let c3 = f64x4::from_array(d3[next_i]);
+        p0 = c0 + vp * p0;
+        p1 = c1 + vp * p1;
+        p2 = c2 + vp * p2;
+        p3 = c3 + vp * p3;
+        d0[next_i] = p0.to_array();
+        d1[next_i] = p1.to_array();
+        d2[next_i] = p2.to_array();
+        d3[next_i] = p3.to_array();
+        i = next_i;
+    }
+}
+
+/// Quad-stream (`4 × f64x4` = 16-line) anticausal 1-pole B-spline IIR (`4` concurrent chains, `0` spills).
+#[inline(never)]
+pub fn spline_anticausal_bank4x4_f64_opt(
+    pole: f64,
+    d0: &mut [[f64; 4]],
+    d1: &mut [[f64; 4]],
+    d2: &mut [[f64; 4]],
+    d3: &mut [[f64; 4]],
+)
+    requires { length d1.old ≡ length d0.old }
+    requires { length d2.old ≡ length d0.old }
+    requires { length d3.old ≡ length d0.old }
+    ensures d0_len { length d0.new ≡ length d0.old }
+    ensures d1_len { length d1.new ≡ length d0.old }
+    ensures d2_len { length d2.new ≡ length d0.old }
+    ensures d3_len { length d3.new ≡ length d0.old }
+    ensures elems0 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d0.new (length d0.old - 1 - k) ch)
+            ≡ specs.spline_anticausal_ch64 pole d0.old ch (length d0.old) k
+    }
+    ensures elems1 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d1.new (length d0.old - 1 - k) ch)
+            ≡ specs.spline_anticausal_ch64 pole d1.old ch (length d0.old) k
+    }
+    ensures elems2 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d2.new (length d0.old - 1 - k) ch)
+            ≡ specs.spline_anticausal_ch64 pole d2.old ch (length d0.old) k
+    }
+    ensures elems3 {
+        (k : ℕ) (ch : ℕ) → k < length d0.old → ch < 4 →
+            canonicalize (specs.frame_ch d3.new (length d0.old - 1 - k) ch)
+            ≡ specs.spline_anticausal_ch64 pole d3.old ch (length d0.old) k
+    }
+{
+    let n = d0.len();
+    if n == 0 {
+        return;
+    }
+    let vp = f64x4::splat(pole);
+    let last = n - 1;
+    let mut p0 = f64x4::from_array(d0[last]);
+    let mut p1 = f64x4::from_array(d1[last]);
+    let mut p2 = f64x4::from_array(d2[last]);
+    let mut p3 = f64x4::from_array(d3[last]);
+    let mut t: usize = 0;
+    while t + 1 < n {
+        let next_t = t + 1;
+        let idx = last - next_t;
+        let c0 = f64x4::from_array(d0[idx]);
+        let c1 = f64x4::from_array(d1[idx]);
+        let c2 = f64x4::from_array(d2[idx]);
+        let c3 = f64x4::from_array(d3[idx]);
+        p0 = vp * (p0 - c0);
+        p1 = vp * (p1 - c1);
+        p2 = vp * (p2 - c2);
+        p3 = vp * (p3 - c3);
+        d0[idx] = p0.to_array();
+        d1[idx] = p1.to_array();
+        d2[idx] = p2.to_array();
+        d3[idx] = p3.to_array();
+        t = next_t;
+    }
+}
+
+// ============================================================================
+// Wave 3: Transpose-free 2D filter AVX2 kernels (`4 × f64x4`, 0 ULP exact)
+// ============================================================================
+
+/// 256-bit AVX2 (`4 × f64x4`) symmetric pair MAC: `out[k] += (a[k] + b[k]) * w`.
+/// Drives transpose-free 2D Gaussian/Laplace/Sobel column passes at unit stride.
+#[inline(never)]
+pub fn sym_pair_mac_f64_opt(a: &[f64], b: &[f64], w: f64, out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.sym_pair_mac64
+                (get_or out.old k canonical_nan)
+                (get_or a.now k canonical_nan)
+                (get_or b.now k canonical_nan)
+                w
+    }
+{
+    let n = out.len();
+    let vw = f64x4::splat(w);
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = fir_mac_f64x4(load_f64x4(out, i), load_f64x4(a, i) + load_f64x4(b, i), vw);
+        let r1 = fir_mac_f64x4(load_f64x4(out, i + 4), load_f64x4(a, i + 4) + load_f64x4(b, i + 4), vw);
+        let r2 = fir_mac_f64x4(load_f64x4(out, i + 8), load_f64x4(a, i + 8) + load_f64x4(b, i + 8), vw);
+        let r3 = fir_mac_f64x4(load_f64x4(out, i + 12), load_f64x4(a, i + 12) + load_f64x4(b, i + 12), vw);
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = fir_mac_f64x4(load_f64x4(out, i), load_f64x4(a, i) + load_f64x4(b, i), vw);
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = fir_mac64(out[i], add64(a[i], b[i]), w);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) transpose-free 2D boxcar column step:
+/// `acc[k] += add_row[k] - sub_row[k]; out[k] = acc[k] * inv_size`.
+#[inline(never)]
+pub fn uniform_col_step_f64_opt(
+    acc: &mut [f64],
+    add_row: &[f64],
+    sub_row: &[f64],
+    inv_size: f64,
+    out: &mut [f64],
+)
+    requires { length add_row.now ≡ length acc.old }
+    requires { length sub_row.now ≡ length acc.old }
+    requires { length out.old ≡ length acc.old }
+    ensures acc_len { length acc.new ≡ length acc.old }
+    ensures out_len { length out.new ≡ length acc.old }
+    ensures elems {
+        (k : ℕ) → k < length acc.old →
+            (canonicalize (get_or acc.new k canonical_nan),
+             canonicalize (get_or out.new k canonical_nan))
+            ≡ specs.uniform_col_step64
+                (get_or acc.old k canonical_nan)
+                (get_or add_row.now k canonical_nan)
+                (get_or sub_row.now k canonical_nan)
+                inv_size
+    }
+{
+    let n = acc.len();
+    let vinv = f64x4::splat(inv_size);
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let na0 = load_f64x4(acc, i) + (load_f64x4(add_row, i) - load_f64x4(sub_row, i));
+        let na1 = load_f64x4(acc, i + 4) + (load_f64x4(add_row, i + 4) - load_f64x4(sub_row, i + 4));
+        let na2 = load_f64x4(acc, i + 8) + (load_f64x4(add_row, i + 8) - load_f64x4(sub_row, i + 8));
+        let na3 = load_f64x4(acc, i + 12) + (load_f64x4(add_row, i + 12) - load_f64x4(sub_row, i + 12));
+        store_f64x4(acc, i, na0);
+        store_f64x4(acc, i + 4, na1);
+        store_f64x4(acc, i + 8, na2);
+        store_f64x4(acc, i + 12, na3);
+        store_f64x4(out, i, na0 * vinv);
+        store_f64x4(out, i + 4, na1 * vinv);
+        store_f64x4(out, i + 8, na2 * vinv);
+        store_f64x4(out, i + 12, na3 * vinv);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let na0 = load_f64x4(acc, i) + (load_f64x4(add_row, i) - load_f64x4(sub_row, i));
+        store_f64x4(acc, i, na0);
+        store_f64x4(out, i, na0 * vinv);
+        i += 4;
+    }
+    while i < n {
+        let na = add64(acc[i], sub64(add_row[i], sub_row[i]));
+        acc[i] = na;
+        out[i] = mul64(na, inv_size);
+        i += 1;
+    }
+}
+
+// ============================================================================
+// Wave 4: Fused 2D Fourier shift row & constant-coeff cubic Horner (`0 ULP`)
+// ============================================================================
+
+/// 256-bit AVX2 (`2 × f64x4`) fused 2D Fourier-shift row pass (`0 ULP` exact).
+/// Eliminates intermediate `(pr, pi)` phase buffers by fusing `cmul(cr+i*sr, cos_c+i*sin_c)`
+/// directly with `cmul(re+i*im, phase)`.
+#[inline(never)]
+pub fn fourier_shift_row_f64_opt(
+    re: &[f64],
+    im: &[f64],
+    cos_c: &[f64],
+    sin_c: &[f64],
+    cr: f64,
+    sr: f64,
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length re.now ≡ length out_r.old }
+    requires { length im.now ≡ length out_r.old }
+    requires { length cos_c.now ≡ length out_r.old }
+    requires { length sin_c.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures out_r_len { length out_r.new ≡ length out_r.old }
+    ensures out_i_len { length out_i.new ≡ length out_i.old }
+    ensures elems {
+        (k : ℕ) → k < length out_r.old →
+            (canonicalize (get_or out_r.new k canonical_nan),
+             canonicalize (get_or out_i.new k canonical_nan))
+            ≡ specs.fourier_shift_row_elem64
+                (get_or re.now k canonical_nan) (get_or im.now k canonical_nan)
+                (get_or cos_c.now k canonical_nan) (get_or sin_c.now k canonical_nan)
+                cr sr
+    }
+{
+    let n = out_r.len();
+    let vcr = f64x4::splat(cr);
+    let vsr = f64x4::splat(sr);
+    let limit8 = if n >= 8 { n - 7 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit8 {
+        let (pr0, pi0) = cmul_f64x4(vcr, vsr, load_f64x4(cos_c, i), load_f64x4(sin_c, i));
+        let (or0, oi0) = cmul_f64x4(load_f64x4(re, i), load_f64x4(im, i), pr0, pi0);
+        let (pr1, pi1) = cmul_f64x4(vcr, vsr, load_f64x4(cos_c, i + 4), load_f64x4(sin_c, i + 4));
+        let (or1, oi1) = cmul_f64x4(load_f64x4(re, i + 4), load_f64x4(im, i + 4), pr1, pi1);
+        store_f64x4(out_r, i, or0);
+        store_f64x4(out_r, i + 4, or1);
+        store_f64x4(out_i, i, oi0);
+        store_f64x4(out_i, i + 4, oi1);
+        i += 8;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let (pr0, pi0) = cmul_f64x4(vcr, vsr, load_f64x4(cos_c, i), load_f64x4(sin_c, i));
+        let (or0, oi0) = cmul_f64x4(load_f64x4(re, i), load_f64x4(im, i), pr0, pi0);
+        store_f64x4(out_r, i, or0);
+        store_f64x4(out_i, i, oi0);
+        i += 4;
+    }
+    while i < n {
+        let (pr, pi) = cmul64(cr, sr, cos_c[i], sin_c[i]);
+        let (or, oi) = cmul64(re[i], im[i], pr, pi);
+        out_r[i] = or;
+        out_i[i] = oi;
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) constant-coefficient cubic Horner step helper (`0 ULP` exact).
+#[inline(always)]
+fn horner_cubic_const_f64x4(
+    vc0: f64x4,
+    vc1: f64x4,
+    vc2: f64x4,
+    vc3: f64x4,
+    vx0: f64x4,
+    vxq: f64x4,
+) -> f64x4
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+            ≡ specs.horner_cubic_const64
+                (specs.lane_f64 vc0 l) (specs.lane_f64 vc1 l)
+                (specs.lane_f64 vc2 l) (specs.lane_f64 vc3 l)
+                (specs.lane_f64 vx0 l) (specs.lane_f64 vxq l)
+    }
+{
+    let dt = vxq - vx0;
+    let a1 = vc0 * dt + vc1;
+    let a2 = a1 * dt + vc2;
+    a2 * dt + vc3
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) zero-gather constant-coefficient cubic Horner evaluation.
+/// Evaluates `((c0 * (xq[k] - x0) + c1) * (xq[k] - x0) + c2) * (xq[k] - x0) + c3`
+/// across coherent interval runs with 4 independent chains and zero spills (`0 ULP` exact).
+#[inline(never)]
+pub fn horner_cubic_const_f64_opt(
+    c0: f64,
+    c1: f64,
+    c2: f64,
+    c3: f64,
+    x0: f64,
+    xq: &[f64],
+    out: &mut [f64],
+)
+    requires { length xq.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.horner_cubic_const64 c0 c1 c2 c3 x0 (get_or xq.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let vc0 = f64x4::splat(c0);
+    let vc1 = f64x4::splat(c1);
+    let vc2 = f64x4::splat(c2);
+    let vc3 = f64x4::splat(c3);
+    let vx0 = f64x4::splat(x0);
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = horner_cubic_const_f64x4(vc0, vc1, vc2, vc3, vx0, load_f64x4(xq, i));
+        let r1 = horner_cubic_const_f64x4(vc0, vc1, vc2, vc3, vx0, load_f64x4(xq, i + 4));
+        let r2 = horner_cubic_const_f64x4(vc0, vc1, vc2, vc3, vx0, load_f64x4(xq, i + 8));
+        let r3 = horner_cubic_const_f64x4(vc0, vc1, vc2, vc3, vx0, load_f64x4(xq, i + 12));
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = horner_cubic_const_f64x4(vc0, vc1, vc2, vc3, vx0, load_f64x4(xq, i));
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        let dt = sub64(xq[i], x0);
+        let a1 = add64(mul64(c0, dt), c1);
+        let a2 = add64(mul64(a1, dt), c2);
+        out[i] = add64(mul64(a2, dt), c3);
+        i += 1;
+    }
+}
+
+// ============================================================================
+// Wave 5 (Section 3): Windowing, PSD/CSD accumulation, and Lomb-Scargle (`0 ULP`)
+// ============================================================================
+
+/// 256-bit AVX2 (`4 × f64x4`) elementwise window multiply: `out[k] = x[k] * w[k]`.
+#[inline(never)]
+pub fn window_mul_f64_opt(x: &[f64], w: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    requires { length w.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.window_mul64 (get_or x.now k canonical_nan) (get_or w.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = load_f64x4(x, i) * load_f64x4(w, i);
+        let r1 = load_f64x4(x, i + 4) * load_f64x4(w, i + 4);
+        let r2 = load_f64x4(x, i + 8) * load_f64x4(w, i + 8);
+        let r3 = load_f64x4(x, i + 12) * load_f64x4(w, i + 12);
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = load_f64x4(x, i) * load_f64x4(w, i);
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = mul64(x[i], w[i]);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) fused constant-detrend + windowing: `out[k] = (x[k] - mean) * w[k]`.
+#[inline(never)]
+pub fn window_sub_mul_f64_opt(x: &[f64], mean: f64, w: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    requires { length w.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.window_sub_mul64 (get_or x.now k canonical_nan) mean (get_or w.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let vm = f64x4::splat(mean);
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = (load_f64x4(x, i) - vm) * load_f64x4(w, i);
+        let r1 = (load_f64x4(x, i + 4) - vm) * load_f64x4(w, i + 4);
+        let r2 = (load_f64x4(x, i + 8) - vm) * load_f64x4(w, i + 8);
+        let r3 = (load_f64x4(x, i + 12) - vm) * load_f64x4(w, i + 12);
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = (load_f64x4(x, i) - vm) * load_f64x4(w, i);
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = mul64(sub64(x[i], mean), w[i]);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) PSD accumulation step helper: `vacc + (vre * vre + vim * vim)`.
+#[inline(always)]
+fn psd_accum_f64x4(vacc: f64x4, vre: f64x4, vim: f64x4) -> f64x4
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+            ≡ specs.psd_accum64
+                (specs.lane_f64 vacc l)
+                (specs.lane_f64 vre l)
+                (specs.lane_f64 vim l)
+    }
+{
+    let rr = vre * vre;
+    let ii = vim * vim;
+    let mag2 = rr + ii;
+    vacc + mag2
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) PSD accumulation: `acc[k] += re[k]*re[k] + im[k]*im[k]`.
+#[inline(never)]
+pub fn psd_accum_f64_opt(re: &[f64], im: &[f64], acc: &mut [f64])
+    requires { length re.now ≡ length acc.old }
+    requires { length im.now ≡ length acc.old }
+    ensures acc_len { length acc.new ≡ length acc.old }
+    ensures elems {
+        (k : ℕ) → k < length acc.old →
+            canonicalize (get_or acc.new k canonical_nan)
+            ≡ specs.psd_accum64
+                (get_or acc.old k canonical_nan)
+                (get_or re.now k canonical_nan)
+                (get_or im.now k canonical_nan)
+    }
+{
+    let n = acc.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = psd_accum_f64x4(load_f64x4(acc, i), load_f64x4(re, i), load_f64x4(im, i));
+        let r1 = psd_accum_f64x4(load_f64x4(acc, i + 4), load_f64x4(re, i + 4), load_f64x4(im, i + 4));
+        let r2 = psd_accum_f64x4(load_f64x4(acc, i + 8), load_f64x4(re, i + 8), load_f64x4(im, i + 8));
+        let r3 = psd_accum_f64x4(load_f64x4(acc, i + 12), load_f64x4(re, i + 12), load_f64x4(im, i + 12));
+        store_f64x4(acc, i, r0);
+        store_f64x4(acc, i + 4, r1);
+        store_f64x4(acc, i + 8, r2);
+        store_f64x4(acc, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = psd_accum_f64x4(load_f64x4(acc, i), load_f64x4(re, i), load_f64x4(im, i));
+        store_f64x4(acc, i, r0);
+        i += 4;
+    }
+    while i < n {
+        let mag2 = add64(mul64(re[i], re[i]), mul64(im[i], im[i]));
+        acc[i] = add64(acc[i], mag2);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`2 × f64x4`) cross-spectral density accumulation:
+/// `acc_r[k] += yr[k]*xr[k] + yi[k]*xi[k]`, `acc_i[k] += yi[k]*xr[k] - yr[k]*xi[k]` (`conj(X) * Y`).
+#[inline(never)]
+pub fn csd_accum_f64_opt(
+    xr: &[f64],
+    xi: &[f64],
+    yr: &[f64],
+    yi: &[f64],
+    acc_r: &mut [f64],
+    acc_i: &mut [f64],
+)
+    requires { length xr.now ≡ length acc_r.old }
+    requires { length xi.now ≡ length acc_r.old }
+    requires { length yr.now ≡ length acc_r.old }
+    requires { length yi.now ≡ length acc_r.old }
+    requires { length acc_i.old ≡ length acc_r.old }
+    ensures acc_r_len { length acc_r.new ≡ length acc_r.old }
+    ensures acc_i_len { length acc_i.new ≡ length acc_i.old }
+    ensures elems {
+        (k : ℕ) → k < length acc_r.old →
+            (canonicalize (get_or acc_r.new k canonical_nan),
+             canonicalize (get_or acc_i.new k canonical_nan))
+            ≡ specs.csd_accum64
+                (get_or acc_r.old k canonical_nan) (get_or acc_i.old k canonical_nan)
+                (get_or xr.now k canonical_nan) (get_or xi.now k canonical_nan)
+                (get_or yr.now k canonical_nan) (get_or yi.now k canonical_nan)
+    }
+{
+    let n = acc_r.len();
+    let limit8 = if n >= 8 { n - 7 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit8 {
+        let (cr0, ci0) = conj_cmul_f64x4(
+            load_f64x4(yr, i),
+            load_f64x4(yi, i),
+            load_f64x4(xr, i),
+            load_f64x4(xi, i),
+        );
+        let (cr1, ci1) = conj_cmul_f64x4(
+            load_f64x4(yr, i + 4),
+            load_f64x4(yi, i + 4),
+            load_f64x4(xr, i + 4),
+            load_f64x4(xi, i + 4),
+        );
+        let nr0 = load_f64x4(acc_r, i) + cr0;
+        let nr1 = load_f64x4(acc_r, i + 4) + cr1;
+        let ni0 = load_f64x4(acc_i, i) + ci0;
+        let ni1 = load_f64x4(acc_i, i + 4) + ci1;
+        store_f64x4(acc_r, i, nr0);
+        store_f64x4(acc_r, i + 4, nr1);
+        store_f64x4(acc_i, i, ni0);
+        store_f64x4(acc_i, i + 4, ni1);
+        i += 8;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let (cr0, ci0) = conj_cmul_f64x4(
+            load_f64x4(yr, i),
+            load_f64x4(yi, i),
+            load_f64x4(xr, i),
+            load_f64x4(xi, i),
+        );
+        let nr0 = load_f64x4(acc_r, i) + cr0;
+        let ni0 = load_f64x4(acc_i, i) + ci0;
+        store_f64x4(acc_r, i, nr0);
+        store_f64x4(acc_i, i, ni0);
+        i += 4;
+    }
+    while i < n {
+        let (cr, ci) = conj_cmul64(yr[i], yi[i], xr[i], xi[i]);
+        acc_r[i] = add64(acc_r[i], cr);
+        acc_i[i] = add64(acc_i[i], ci);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`f64x4`) fused Lomb-Scargle frequency step:
+/// accumulates `(y*c, y*s, c*c, c*s)` across 4 independent SIMD lanes while advancing
+/// `(c_out, s_out) = cmul(c_in, s_in, dc, ds)` for the next uniform-grid frequency.
+#[inline(never)]
+pub fn lombscargle_step_f64_opt(
+    y: &[[f64; 4]],
+    c_in: &[[f64; 4]],
+    s_in: &[[f64; 4]],
+    dc: &[[f64; 4]],
+    ds: &[[f64; 4]],
+    c_out: &mut [[f64; 4]],
+    s_out: &mut [[f64; 4]],
+    acc: &mut [[f64; 4]; 4],
+)
+    requires { length c_in.now ≡ length y.now }
+    requires { length s_in.now ≡ length y.now }
+    requires { length dc.now ≡ length y.now }
+    requires { length ds.now ≡ length y.now }
+    requires { length c_out.old ≡ length y.now }
+    requires { length s_out.old ≡ length y.now }
+    ensures c_out_len { length c_out.new ≡ length y.now }
+    ensures s_out_len { length s_out.new ≡ length y.now }
+    ensures trig_step {
+        (k : ℕ) (ch : ℕ) → k < length y.now → ch < 4 →
+            (canonicalize (specs.frame_ch c_out.new k ch),
+             canonicalize (specs.frame_ch s_out.new k ch))
+            ≡ specs.cmul64
+                (specs.frame_ch c_in.now k ch) (specs.frame_ch s_in.now k ch)
+                (specs.frame_ch dc.now k ch) (specs.frame_ch ds.now k ch)
+    }
+    ensures sums {
+        (ch : ℕ) → ch < 4 →
+            (canonicalize (specs.frame_ch acc.new 0 ch),
+             canonicalize (specs.frame_ch acc.new 1 ch),
+             canonicalize (specs.frame_ch acc.new 2 ch),
+             canonicalize (specs.frame_ch acc.new 3 ch))
+            ≡ specs.ls_accum_ch64
+                y.now c_in.now s_in.now ch
+                (specs.frame_ch acc.old 0 ch) (specs.frame_ch acc.old 1 ch)
+                (specs.frame_ch acc.old 2 ch) (specs.frame_ch acc.old 3 ch)
+                (length y.now)
+    }
+{
+    let n = y.len();
+    let mut vyc = f64x4::from_array(acc[0]);
+    let mut vys = f64x4::from_array(acc[1]);
+    let mut vcc = f64x4::from_array(acc[2]);
+    let mut vcs = f64x4::from_array(acc[3]);
+    let mut i: usize = 0;
+    while i < n {
+        let vy = f64x4::from_array(y[i]);
+        let vc = f64x4::from_array(c_in[i]);
+        let vs = f64x4::from_array(s_in[i]);
+        let vdc = f64x4::from_array(dc[i]);
+        let vds = f64x4::from_array(ds[i]);
+        vyc = fir_mac_f64x4(vyc, vy, vc);
+        vys = fir_mac_f64x4(vys, vy, vs);
+        vcc = fir_mac_f64x4(vcc, vc, vc);
+        vcs = fir_mac_f64x4(vcs, vc, vs);
+        let (nc, ns) = cmul_f64x4(vc, vs, vdc, vds);
+        c_out[i] = nc.to_array();
+        s_out[i] = ns.to_array();
+        i += 1;
+    }
+    acc[0] = vyc.to_array();
+    acc[1] = vys.to_array();
+    acc[2] = vcc.to_array();
+    acc[3] = vcs.to_array();
+}
+
+// ============================================================================
+// Wave 6 (Section 4): Stockham mixed-radix 3 & 5 AVX2 kernels (`0 ULP` exact)
+// ============================================================================
+
+#[inline(always)]
+fn radix3_notwiddle_f64x4(
+    x0r: f64x4,
+    x0i: f64x4,
+    t1r: f64x4,
+    t1i: f64x4,
+    t2r: f64x4,
+    t2i: f64x4,
+    c3: f64,
+    s3: f64,
+    ns3: f64,
+) -> (f64x4, f64x4, f64x4, f64x4, f64x4, f64x4)
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            ( specs.clane_f64 result.0 l, specs.clane_f64 result.1 l
+            , specs.clane_f64 result.2 l, specs.clane_f64 result.3 l
+            , specs.clane_f64 result.4 l, specs.clane_f64 result.5 l )
+            ≡ specs.radix3_notwiddle64
+                (specs.lane_f64 x0r l) (specs.lane_f64 x0i l)
+                (specs.lane_f64 t1r l) (specs.lane_f64 t1i l)
+                (specs.lane_f64 t2r l) (specs.lane_f64 t2i l)
+                c3 s3 ns3
+    }
+{
+    let vc3 = f64x4::splat(c3);
+    let vs3 = f64x4::splat(s3);
+    let vns3 = f64x4::splat(ns3);
+    let sr = t1r + t2r;
+    let si = t1i + t2i;
+    let dr = t1r - t2r;
+    let di = t1i - t2i;
+    let mr = x0r + vc3 * sr;
+    let mi = x0i + vc3 * si;
+    let ir = vns3 * di;
+    let ii = vs3 * dr;
+    (x0r + sr, x0i + si, mr + ir, mi + ii, mr - ir, mi - ii)
+}
+
+/// 256-bit AVX2 (`f64x4`) Stockham radix-3 group pass (`m = 4 * m4`), `0 ULP` exact.
+#[inline(never)]
+pub fn fft_stockham_radix3_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    c3: f64,
+    s3: f64,
+    ns3: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 2 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 2 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 12 * m4 }
+    requires { length out_i.old ≡ 12 * m4 }
+    requires { length wr.now ≡ 8 * m4 }
+    requires { length wi.now ≡ 8 * m4 }
+    ensures out_r_len { length out_r.new ≡ 12 * m4 }
+    ensures out_i_len { length out_i.new ≡ 12 * m4 }
+    ensures elems {
+        (k : ℕ) → k < 4 * m4 →
+            ( canonicalize (get_or out_r.new k canonical_nan)
+            , canonicalize (get_or out_i.new k canonical_nan)
+            , canonicalize (get_or out_r.new (4 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_i.new (4 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_r.new (8 * m4 + k) canonical_nan)
+            , canonicalize (get_or out_i.new (8 * m4 + k) canonical_nan) )
+            ≡ specs.radix3_group_elem64 in_r.now in_i.now wr.now wi.now (4 * m4) qm k c3 s3 ns3
+    }
+{
+    let m = m4 + m4 + m4 + m4;
+    let m2 = m + m;
+    let qm2 = qm + qm;
+    let mut j4: usize = 0;
+    while j4 < m4 {
+        let j = j4 + j4 + j4 + j4;
+        let x0r = load_f64x4(in_r, j);
+        let x0i = load_f64x4(in_i, j);
+        let (t1r, t1i) = cmul_f64x4(
+            load_f64x4(in_r, qm + j), load_f64x4(in_i, qm + j),
+            load_f64x4(wr, j), load_f64x4(wi, j),
+        );
+        let (t2r, t2i) = cmul_f64x4(
+            load_f64x4(in_r, qm2 + j), load_f64x4(in_i, qm2 + j),
+            load_f64x4(wr, m + j), load_f64x4(wi, m + j),
+        );
+        let (y0r, y0i, y1r, y1i, y2r, y2i) =
+            radix3_notwiddle_f64x4(x0r, x0i, t1r, t1i, t2r, t2i, c3, s3, ns3);
+        store_f64x4(out_r, j, y0r);
+        store_f64x4(out_r, m + j, y1r);
+        store_f64x4(out_r, m2 + j, y2r);
+        store_f64x4(out_i, j, y0i);
+        store_f64x4(out_i, m + j, y1i);
+        store_f64x4(out_i, m2 + j, y2i);
+        j4 += 1;
+    }
+}
+
+#[inline(always)]
+fn radix5_notwiddle_f64x4(
+    x0r: f64x4,
+    x0i: f64x4,
+    t1r: f64x4,
+    t1i: f64x4,
+    t2r: f64x4,
+    t2i: f64x4,
+    t3r: f64x4,
+    t3i: f64x4,
+    t4r: f64x4,
+    t4i: f64x4,
+    c51: f64,
+    c52: f64,
+    s51: f64,
+    ns51: f64,
+    s52: f64,
+    ns52: f64,
+) -> ((f64x4, f64x4, f64x4, f64x4, f64x4, f64x4), (f64x4, f64x4, f64x4, f64x4))
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            ( ( specs.clane_f64 result.0.0 l, specs.clane_f64 result.0.1 l
+              , specs.clane_f64 result.0.2 l, specs.clane_f64 result.0.3 l
+              , specs.clane_f64 result.0.4 l, specs.clane_f64 result.0.5 l )
+            , ( specs.clane_f64 result.1.0 l, specs.clane_f64 result.1.1 l
+              , specs.clane_f64 result.1.2 l, specs.clane_f64 result.1.3 l ) )
+            ≡ specs.radix5_notwiddle64
+                (specs.lane_f64 x0r l) (specs.lane_f64 x0i l)
+                (specs.lane_f64 t1r l) (specs.lane_f64 t1i l)
+                (specs.lane_f64 t2r l) (specs.lane_f64 t2i l)
+                (specs.lane_f64 t3r l) (specs.lane_f64 t3i l)
+                (specs.lane_f64 t4r l) (specs.lane_f64 t4i l)
+                c51 c52 s51 ns51 s52 ns52
+    }
+{
+    let vc51 = f64x4::splat(c51);
+    let vc52 = f64x4::splat(c52);
+    let vs51 = f64x4::splat(s51);
+    let vns51 = f64x4::splat(ns51);
+    let vs52 = f64x4::splat(s52);
+    let vns52 = f64x4::splat(ns52);
+    let s1r = t1r + t4r;
+    let s1i = t1i + t4i;
+    let d1r = t1r - t4r;
+    let d1i = t1i - t4i;
+    let s2r = t2r + t3r;
+    let s2i = t2i + t3i;
+    let d2r = t2r - t3r;
+    let d2i = t2i - t3i;
+    let m1r = x0r + (vc51 * s1r + vc52 * s2r);
+    let m1i = x0i + (vc51 * s1i + vc52 * s2i);
+    let m2r = x0r + (vc52 * s1r + vc51 * s2r);
+    let m2i = x0i + (vc52 * s1i + vc51 * s2i);
+    let i1r = vns51 * d1i + vns52 * d2i;
+    let i1i = vs51 * d1r + vs52 * d2r;
+    let i2r = vns52 * d1i - vns51 * d2i;
+    let i2i = vs52 * d1r - vs51 * d2r;
+    (
+        (
+            x0r + (s1r + s2r), x0i + (s1i + s2i),
+            m1r + i1r, m1i + i1i,
+            m2r + i2r, m2i + i2i,
+        ),
+        (
+            m2r - i2r, m2i - i2i,
+            m1r - i1r, m1i - i1i,
+        ),
+    )
+}
+
+/// 256-bit AVX2 (`f64x4`) Stockham radix-5 group pass (`m = 4 * m4`), `0 ULP` exact.
+#[inline(never)]
+pub fn fft_stockham_radix5_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    c51: f64,
+    c52: f64,
+    s51: f64,
+    ns51: f64,
+    s52: f64,
+    ns52: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 4 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 4 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 20 * m4 }
+    requires { length out_i.old ≡ 20 * m4 }
+    requires { length wr.now ≡ 16 * m4 }
+    requires { length wi.now ≡ 16 * m4 }
+    ensures out_r_len { length out_r.new ≡ 20 * m4 }
+    ensures out_i_len { length out_i.new ≡ 20 * m4 }
+    ensures elems {
+        (k : ℕ) → k < 4 * m4 →
+            ( ( canonicalize (get_or out_r.new k canonical_nan)
+              , canonicalize (get_or out_i.new k canonical_nan)
+              , canonicalize (get_or out_r.new (4 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (4 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * m4 + k) canonical_nan) )
+            , ( canonicalize (get_or out_r.new (12 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (12 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (16 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (16 * m4 + k) canonical_nan) ) )
+            ≡ specs.radix5_group_elem64
+                in_r.now in_i.now wr.now wi.now (4 * m4) qm k c51 c52 s51 ns51 s52 ns52
+    }
+{
+    let m = m4 + m4 + m4 + m4;
+    let m2 = m + m;
+    let m3 = m2 + m;
+    let m4_off = m3 + m;
+    let qm2 = qm + qm;
+    let qm3 = qm2 + qm;
+    let qm4 = qm3 + qm;
+    let mut j4: usize = 0;
+    while j4 < m4 {
+        let j = j4 + j4 + j4 + j4;
+        let x0r = load_f64x4(in_r, j);
+        let x0i = load_f64x4(in_i, j);
+        let (t1r, t1i) = cmul_f64x4(
+            load_f64x4(in_r, qm + j), load_f64x4(in_i, qm + j),
+            load_f64x4(wr, j), load_f64x4(wi, j),
+        );
+        let (t2r, t2i) = cmul_f64x4(
+            load_f64x4(in_r, qm2 + j), load_f64x4(in_i, qm2 + j),
+            load_f64x4(wr, m + j), load_f64x4(wi, m + j),
+        );
+        let (t3r, t3i) = cmul_f64x4(
+            load_f64x4(in_r, qm3 + j), load_f64x4(in_i, qm3 + j),
+            load_f64x4(wr, m2 + j), load_f64x4(wi, m2 + j),
+        );
+        let (t4r, t4i) = cmul_f64x4(
+            load_f64x4(in_r, qm4 + j), load_f64x4(in_i, qm4 + j),
+            load_f64x4(wr, m3 + j), load_f64x4(wi, m3 + j),
+        );
+        let ((y0r, y0i, y1r, y1i, y2r, y2i), (y3r, y3i, y4r, y4i)) =
+            radix5_notwiddle_f64x4(
+                x0r, x0i, t1r, t1i, t2r, t2i, t3r, t3i, t4r, t4i,
+                c51, c52, s51, ns51, s52, ns52,
+            );
+        store_f64x4(out_r, j, y0r);
+        store_f64x4(out_r, m + j, y1r);
+        store_f64x4(out_r, m2 + j, y2r);
+        store_f64x4(out_r, m3 + j, y3r);
+        store_f64x4(out_r, m4_off + j, y4r);
+        store_f64x4(out_i, j, y0i);
+        store_f64x4(out_i, m + j, y1i);
+        store_f64x4(out_i, m2 + j, y2i);
+        store_f64x4(out_i, m3 + j, y3i);
+        store_f64x4(out_i, m4_off + j, y4i);
+        j4 += 1;
+    }
+}
+
+// ============================================================================
+// Wave 7: slice add/sub, complex-by-real scaling, antisymmetric correlation,
+// sum-of-squares accumulation & complex Horner AVX2 kernels (`0 ULP` exact)
+// ============================================================================
+
+/// 256-bit AVX2 (`4 × f64x4`) in-place elementwise sum: `out[k] += x[k]`.
+#[inline(never)]
+pub fn add_slice_f64_opt(x: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.add_slice64 (get_or out.old k canonical_nan) (get_or x.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = load_f64x4(out, i) + load_f64x4(x, i);
+        let r1 = load_f64x4(out, i + 4) + load_f64x4(x, i + 4);
+        let r2 = load_f64x4(out, i + 8) + load_f64x4(x, i + 8);
+        let r3 = load_f64x4(out, i + 12) + load_f64x4(x, i + 12);
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = load_f64x4(out, i) + load_f64x4(x, i);
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = add64(out[i], x[i]);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) elementwise difference: `out[k] = a[k] - b[k]`.
+#[inline(never)]
+pub fn sub_slice_f64_opt(a: &[f64], b: &[f64], out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.sub_slice64 (get_or a.now k canonical_nan) (get_or b.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = load_f64x4(a, i) - load_f64x4(b, i);
+        let r1 = load_f64x4(a, i + 4) - load_f64x4(b, i + 4);
+        let r2 = load_f64x4(a, i + 8) - load_f64x4(b, i + 8);
+        let r3 = load_f64x4(a, i + 12) - load_f64x4(b, i + 12);
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = load_f64x4(a, i) - load_f64x4(b, i);
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = sub64(a[i], b[i]);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`2 × f64x4`) split-complex by real scaling:
+/// `out_r[k] = in_r[k] * s[k]`, `out_i[k] = in_i[k] * s[k]`.
+#[inline(never)]
+pub fn scale_complex_real_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    s: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+)
+    requires { length in_r.now ≡ length out_r.old }
+    requires { length in_i.now ≡ length out_r.old }
+    requires { length s.now ≡ length out_r.old }
+    requires { length out_i.old ≡ length out_r.old }
+    ensures out_r_len { length out_r.new ≡ length out_r.old }
+    ensures out_i_len { length out_i.new ≡ length out_i.old }
+    ensures elems {
+        (k : ℕ) → k < length out_r.old →
+            (canonicalize (get_or out_r.new k canonical_nan),
+             canonicalize (get_or out_i.new k canonical_nan))
+            ≡ specs.scale_complex_real64
+                (get_or in_r.now k canonical_nan) (get_or in_i.now k canonical_nan)
+                (get_or s.now k canonical_nan)
+    }
+{
+    let n = out_r.len();
+    let limit8 = if n >= 8 { n - 7 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit8 {
+        let vs0 = load_f64x4(s, i);
+        let vs1 = load_f64x4(s, i + 4);
+        let r0 = load_f64x4(in_r, i) * vs0;
+        let r1 = load_f64x4(in_r, i + 4) * vs1;
+        let i0 = load_f64x4(in_i, i) * vs0;
+        let i1 = load_f64x4(in_i, i + 4) * vs1;
+        store_f64x4(out_r, i, r0);
+        store_f64x4(out_r, i + 4, r1);
+        store_f64x4(out_i, i, i0);
+        store_f64x4(out_i, i + 4, i1);
+        i += 8;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let vs0 = load_f64x4(s, i);
+        let r0 = load_f64x4(in_r, i) * vs0;
+        let i0 = load_f64x4(in_i, i) * vs0;
+        store_f64x4(out_r, i, r0);
+        store_f64x4(out_i, i, i0);
+        i += 4;
+    }
+    while i < n {
+        let si = s[i];
+        out_r[i] = mul64(in_r[i], si);
+        out_i[i] = mul64(in_i[i], si);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) 16-output-wide antisymmetric folded 1D correlation (0 ULP exact):
+/// `out[j] = sum_k (x[j + k] - x[j + 2r - k]) * w_half[k]`, accumulated outer-to-inner from `+0.0`.
+/// The centre tap of an antisymmetric kernel is zero, so it is not read.
+#[inline(never)]
+pub fn correlate1d_antisym_f64_opt(x: &[f64], w_half: &[f64], out: &mut [f64])
+    requires { length out.old + length w_half.now + length w_half.now ≤ length x.now }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (j : ℕ) → j < length out.old →
+            canonicalize (get_or out.new j canonical_nan)
+            ≡ specs.corr1d_antisym_acc64 x.now w_half.now (length w_half.now) j (length w_half.now)
+    }
+{
+    let n_out = out.len();
+    let r = w_half.len();
+    let r2 = r + r;
+    let vz = f64x4::splat(0.0);
+    let limit16 = if n_out >= 16 { n_out - 15 } else { 0 };
+    let mut j: usize = 0;
+    while j < limit16 {
+        let mut a0 = vz;
+        let mut a1 = vz;
+        let mut a2 = vz;
+        let mut a3 = vz;
+        let mut k: usize = 0;
+        while k < r {
+            let bl = j + k;
+            let br = j + (r2 - k);
+            let vw = f64x4::splat(w_half[k]);
+            a0 = fir_mac_f64x4(a0, load_f64x4(x, bl) - load_f64x4(x, br), vw);
+            a1 = fir_mac_f64x4(a1, load_f64x4(x, bl + 4) - load_f64x4(x, br + 4), vw);
+            a2 = fir_mac_f64x4(a2, load_f64x4(x, bl + 8) - load_f64x4(x, br + 8), vw);
+            a3 = fir_mac_f64x4(a3, load_f64x4(x, bl + 12) - load_f64x4(x, br + 12), vw);
+            k += 1;
+        }
+        store_f64x4(out, j, a0);
+        store_f64x4(out, j + 4, a1);
+        store_f64x4(out, j + 8, a2);
+        store_f64x4(out, j + 12, a3);
+        j += 16;
+    }
+    let limit4 = if n_out >= 4 { n_out - 3 } else { 0 };
+    while j < limit4 {
+        let mut acc = vz;
+        let mut k: usize = 0;
+        while k < r {
+            let bl = j + k;
+            let br = j + (r2 - k);
+            let vdiff = load_f64x4(x, bl) - load_f64x4(x, br);
+            let vw = f64x4::splat(w_half[k]);
+            acc = fir_mac_f64x4(acc, vdiff, vw);
+            k += 1;
+        }
+        store_f64x4(out, j, acc);
+        j += 4;
+    }
+    while j < n_out {
+        let mut acc: f64 = 0.0;
+        let mut k: usize = 0;
+        while k < r {
+            let diff = sub64(x[j + k], x[j + (r2 - k)]);
+            acc = fir_mac64(acc, diff, w_half[k]);
+            k += 1;
+        }
+        out[j] = acc;
+        j += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) sum-of-squares accumulation: `acc[k] += g[k] * g[k]`.
+#[inline(never)]
+pub fn gradmag_sq_accum_f64_opt(g: &[f64], acc: &mut [f64])
+    requires { length g.now ≡ length acc.old }
+    ensures acc_len { length acc.new ≡ length acc.old }
+    ensures elems {
+        (k : ℕ) → k < length acc.old →
+            canonicalize (get_or acc.new k canonical_nan)
+            ≡ specs.gradmag_sq_accum64 (get_or acc.old k canonical_nan) (get_or g.now k canonical_nan)
+    }
+{
+    let n = acc.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let vg0 = load_f64x4(g, i);
+        let r0 = fir_mac_f64x4(load_f64x4(acc, i), vg0, vg0);
+        let vg1 = load_f64x4(g, i + 4);
+        let r1 = fir_mac_f64x4(load_f64x4(acc, i + 4), vg1, vg1);
+        let vg2 = load_f64x4(g, i + 8);
+        let r2 = fir_mac_f64x4(load_f64x4(acc, i + 8), vg2, vg2);
+        let vg3 = load_f64x4(g, i + 12);
+        let r3 = fir_mac_f64x4(load_f64x4(acc, i + 12), vg3, vg3);
+        store_f64x4(acc, i, r0);
+        store_f64x4(acc, i + 4, r1);
+        store_f64x4(acc, i + 8, r2);
+        store_f64x4(acc, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let vg0 = load_f64x4(g, i);
+        let r0 = fir_mac_f64x4(load_f64x4(acc, i), vg0, vg0);
+        store_f64x4(acc, i, r0);
+        i += 4;
+    }
+    while i < n {
+        let gi = g[i];
+        acc[i] = fir_mac64(acc[i], gi, gi);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`2 × f64x4`) complex Horner step over a frequency grid:
+/// `(ar[k], ai[k]) = cmul64(ar[k], ai[k], zr[k], zi[k]) + (cr, ci)` (`dsp_core::cmul_f64x4`).
+#[inline(never)]
+pub fn horner_complex_step_f64_opt(
+    ar: &mut [f64],
+    ai: &mut [f64],
+    zr: &[f64],
+    zi: &[f64],
+    cr: f64,
+    ci: f64,
+)
+    requires { length ai.old ≡ length ar.old }
+    requires { length zr.now ≡ length ar.old }
+    requires { length zi.now ≡ length ar.old }
+    ensures ar_len { length ar.new ≡ length ar.old }
+    ensures ai_len { length ai.new ≡ length ai.old }
+    ensures elems {
+        (k : ℕ) → k < length ar.old →
+            (canonicalize (get_or ar.new k canonical_nan),
+             canonicalize (get_or ai.new k canonical_nan))
+            ≡ specs.horner_complex_step64
+                (get_or ar.old k canonical_nan) (get_or ai.old k canonical_nan)
+                (get_or zr.now k canonical_nan) (get_or zi.now k canonical_nan)
+                cr ci
+    }
+{
+    let n = ar.len();
+    let vcr = f64x4::splat(cr);
+    let vci = f64x4::splat(ci);
+    let limit8 = if n >= 8 { n - 7 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit8 {
+        let (p0r, p0i) = cmul_f64x4(load_f64x4(ar, i), load_f64x4(ai, i), load_f64x4(zr, i), load_f64x4(zi, i));
+        let (p1r, p1i) = cmul_f64x4(load_f64x4(ar, i + 4), load_f64x4(ai, i + 4), load_f64x4(zr, i + 4), load_f64x4(zi, i + 4));
+        let n0r = p0r + vcr;
+        let n1r = p1r + vcr;
+        let n0i = p0i + vci;
+        let n1i = p1i + vci;
+        store_f64x4(ar, i, n0r);
+        store_f64x4(ar, i + 4, n1r);
+        store_f64x4(ai, i, n0i);
+        store_f64x4(ai, i + 4, n1i);
+        i += 8;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let (p0r, p0i) = cmul_f64x4(load_f64x4(ar, i), load_f64x4(ai, i), load_f64x4(zr, i), load_f64x4(zi, i));
+        let n0r = p0r + vcr;
+        let n0i = p0i + vci;
+        store_f64x4(ar, i, n0r);
+        store_f64x4(ai, i, n0i);
+        i += 4;
+    }
+    while i < n {
+        let (pr, pi) = cmul64(ar[i], ai[i], zr[i], zi[i]);
+        ar[i] = add64(pr, cr);
+        ai[i] = add64(pi, ci);
+        i += 1;
+    }
+}
+
+// ============================================================================
+// Wave 8: Stockham radix-7, window overlap-add, ZPK root-product, min/max slice,
+// trilinear interpolation & squared-distance accumulation AVX2 kernels (`0 ULP`)
+// ============================================================================
+
+#[inline(always)]
+fn radix7_notwiddle_f64x4(
+    x0r: f64x4,
+    x0i: f64x4,
+    t1r: f64x4,
+    t1i: f64x4,
+    t2r: f64x4,
+    t2i: f64x4,
+    t3r: f64x4,
+    t3i: f64x4,
+    t4r: f64x4,
+    t4i: f64x4,
+    t5r: f64x4,
+    t5i: f64x4,
+    t6r: f64x4,
+    t6i: f64x4,
+    c71: f64,
+    c72: f64,
+    c73: f64,
+    s71: f64,
+    ns71: f64,
+    s72: f64,
+    ns72: f64,
+    s73: f64,
+    ns73: f64,
+) -> (
+    (f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4, f64x4),
+    (f64x4, f64x4, f64x4, f64x4, f64x4, f64x4),
+)
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            ( ( specs.clane_f64 result.0.0 l, specs.clane_f64 result.0.1 l
+              , specs.clane_f64 result.0.2 l, specs.clane_f64 result.0.3 l
+              , specs.clane_f64 result.0.4 l, specs.clane_f64 result.0.5 l
+              , specs.clane_f64 result.0.6 l, specs.clane_f64 result.0.7 l )
+            , ( specs.clane_f64 result.1.0 l, specs.clane_f64 result.1.1 l
+              , specs.clane_f64 result.1.2 l, specs.clane_f64 result.1.3 l
+              , specs.clane_f64 result.1.4 l, specs.clane_f64 result.1.5 l ) )
+            ≡ specs.radix7_notwiddle64
+                (specs.lane_f64 x0r l) (specs.lane_f64 x0i l)
+                (specs.lane_f64 t1r l) (specs.lane_f64 t1i l)
+                (specs.lane_f64 t2r l) (specs.lane_f64 t2i l)
+                (specs.lane_f64 t3r l) (specs.lane_f64 t3i l)
+                (specs.lane_f64 t4r l) (specs.lane_f64 t4i l)
+                (specs.lane_f64 t5r l) (specs.lane_f64 t5i l)
+                (specs.lane_f64 t6r l) (specs.lane_f64 t6i l)
+                c71 c72 c73 s71 ns71 s72 ns72 s73 ns73
+    }
+{
+    let vc71 = f64x4::splat(c71);
+    let vc72 = f64x4::splat(c72);
+    let vc73 = f64x4::splat(c73);
+    let vs71 = f64x4::splat(s71);
+    let vns71 = f64x4::splat(ns71);
+    let vs72 = f64x4::splat(s72);
+    let vns72 = f64x4::splat(ns72);
+    let vs73 = f64x4::splat(s73);
+    let vns73 = f64x4::splat(ns73);
+
+    let s1r = t1r + t6r;
+    let s1i = t1i + t6i;
+    let d1r = t1r - t6r;
+    let d1i = t1i - t6i;
+
+    let s2r = t2r + t5r;
+    let s2i = t2i + t5i;
+    let d2r = t2r - t5r;
+    let d2i = t2i - t5i;
+
+    let s3r = t3r + t4r;
+    let s3i = t3i + t4i;
+    let d3r = t3r - t4r;
+    let d3i = t3i - t4i;
+
+    let s12r = s1r + s2r;
+    let s123r = s12r + s3r;
+    let y0r = x0r + s123r;
+    let s12i = s1i + s2i;
+    let s123i = s12i + s3i;
+    let y0i = x0i + s123i;
+
+    let p1r = vc71 * s1r;
+    let p2r = vc72 * s2r;
+    let p3r = vc73 * s3r;
+    let q12r = p1r + p2r;
+    let q123r = q12r + p3r;
+    let m1r = x0r + q123r;
+
+    let p1i = vc71 * s1i;
+    let p2i = vc72 * s2i;
+    let p3i = vc73 * s3i;
+    let q12i = p1i + p2i;
+    let q123i = q12i + p3i;
+    let m1i = x0i + q123i;
+
+    let u1r = vns71 * d1i;
+    let u2r = vns72 * d2i;
+    let u3r = vns73 * d3i;
+    let u12r = u1r + u2r;
+    let i1r = u12r + u3r;
+
+    let u1i = vs71 * d1r;
+    let u2i = vs72 * d2r;
+    let u3i = vs73 * d3r;
+    let u12i = u1i + u2i;
+    let i1i = u12i + u3i;
+
+    let p4r = vc72 * s1r;
+    let p5r = vc73 * s2r;
+    let p6r = vc71 * s3r;
+    let q45r = p4r + p5r;
+    let q456r = q45r + p6r;
+    let m2r = x0r + q456r;
+
+    let p4i = vc72 * s1i;
+    let p5i = vc73 * s2i;
+    let p6i = vc71 * s3i;
+    let q45i = p4i + p5i;
+    let q456i = q45i + p6i;
+    let m2i = x0i + q456i;
+
+    let u4r = vns72 * d1i;
+    let u5r = vns73 * d2i;
+    let u6r = vns71 * d3i;
+    let u45r = u4r - u5r;
+    let i2r = u45r - u6r;
+
+    let u4i = vs72 * d1r;
+    let u5i = vs73 * d2r;
+    let u6i = vs71 * d3r;
+    let u45i = u4i - u5i;
+    let i2i = u45i - u6i;
+
+    let p7r = vc73 * s1r;
+    let p8r = vc71 * s2r;
+    let p9r = vc72 * s3r;
+    let q78r = p7r + p8r;
+    let q789r = q78r + p9r;
+    let m3r = x0r + q789r;
+
+    let p7i = vc73 * s1i;
+    let p8i = vc71 * s2i;
+    let p9i = vc72 * s3i;
+    let q78i = p7i + p8i;
+    let q789i = q78i + p9i;
+    let m3i = x0i + q789i;
+
+    let u7r = vns73 * d1i;
+    let u8r = vns71 * d2i;
+    let u9r = vns72 * d3i;
+    let u78r = u7r - u8r;
+    let i3r = u78r + u9r;
+
+    let u7i = vs73 * d1r;
+    let u8i = vs71 * d2r;
+    let u9i = vs72 * d3r;
+    let u78i = u7i - u8i;
+    let i3i = u78i + u9i;
+
+    let y1r = m1r + i1r;
+    let y1i = m1i + i1i;
+    let y2r = m2r + i2r;
+    let y2i = m2i + i2i;
+    let y3r = m3r + i3r;
+    let y3i = m3i + i3i;
+    let y4r = m3r - i3r;
+    let y4i = m3i - i3i;
+    let y5r = m2r - i2r;
+    let y5i = m2i - i2i;
+    let y6r = m1r - i1r;
+    let y6i = m1i - i1i;
+
+    ((y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i), (y4r, y4i, y5r, y5i, y6r, y6i))
+}
+
+/// 256-bit AVX2 (`f64x4`) Stockham radix-7 group pass (`m = 4 * m4`), `0 ULP` exact.
+#[inline(never)]
+pub fn fft_stockham_radix7_group_f64_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    wr: &[f64],
+    wi: &[f64],
+    m4: usize,
+    qm: usize,
+    c71: f64,
+    c72: f64,
+    c73: f64,
+    s71: f64,
+    ns71: f64,
+    s72: f64,
+    ns72: f64,
+    s73: f64,
+    ns73: f64,
+)
+    requires { 4 * m4 ≤ qm }
+    requires { 6 * qm + 4 * m4 ≤ length in_r.now }
+    requires { 6 * qm + 4 * m4 ≤ length in_i.now }
+    requires { length out_r.old ≡ 28 * m4 }
+    requires { length out_i.old ≡ 28 * m4 }
+    requires { length wr.now ≡ 24 * m4 }
+    requires { length wi.now ≡ 24 * m4 }
+    ensures out_r_len { length out_r.new ≡ 28 * m4 }
+    ensures out_i_len { length out_i.new ≡ 28 * m4 }
+    ensures elems {
+        (k : ℕ) → k < 4 * m4 →
+            ( ( canonicalize (get_or out_r.new k canonical_nan)
+              , canonicalize (get_or out_i.new k canonical_nan)
+              , canonicalize (get_or out_r.new (4 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (4 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (8 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (8 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (12 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (12 * m4 + k) canonical_nan) )
+            , ( canonicalize (get_or out_r.new (16 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (16 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (20 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (20 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_r.new (24 * m4 + k) canonical_nan)
+              , canonicalize (get_or out_i.new (24 * m4 + k) canonical_nan) ) )
+            ≡ specs.radix7_group_elem64
+                in_r.now in_i.now wr.now wi.now (4 * m4) qm k
+                c71 c72 c73 s71 ns71 s72 ns72 s73 ns73
+    }
+{
+    let m = m4 + m4 + m4 + m4;
+    let m2 = m + m;
+    let m3 = m2 + m;
+    let m4_off = m3 + m;
+    let m5_off = m4_off + m;
+    let m6_off = m5_off + m;
+    let qm2 = qm + qm;
+    let qm3 = qm2 + qm;
+    let qm4 = qm3 + qm;
+    let qm5 = qm4 + qm;
+    let qm6 = qm5 + qm;
+    let mut j4: usize = 0;
+    while j4 < m4 {
+        let j = j4 + j4 + j4 + j4;
+        let x0r = load_f64x4(in_r, j);
+        let x0i = load_f64x4(in_i, j);
+        let (t1r, t1i) = cmul_f64x4(
+            load_f64x4(in_r, qm + j), load_f64x4(in_i, qm + j),
+            load_f64x4(wr, j), load_f64x4(wi, j),
+        );
+        let (t2r, t2i) = cmul_f64x4(
+            load_f64x4(in_r, qm2 + j), load_f64x4(in_i, qm2 + j),
+            load_f64x4(wr, m + j), load_f64x4(wi, m + j),
+        );
+        let (t3r, t3i) = cmul_f64x4(
+            load_f64x4(in_r, qm3 + j), load_f64x4(in_i, qm3 + j),
+            load_f64x4(wr, m2 + j), load_f64x4(wi, m2 + j),
+        );
+        let (t4r, t4i) = cmul_f64x4(
+            load_f64x4(in_r, qm4 + j), load_f64x4(in_i, qm4 + j),
+            load_f64x4(wr, m3 + j), load_f64x4(wi, m3 + j),
+        );
+        let (t5r, t5i) = cmul_f64x4(
+            load_f64x4(in_r, qm5 + j), load_f64x4(in_i, qm5 + j),
+            load_f64x4(wr, m4_off + j), load_f64x4(wi, m4_off + j),
+        );
+        let (t6r, t6i) = cmul_f64x4(
+            load_f64x4(in_r, qm6 + j), load_f64x4(in_i, qm6 + j),
+            load_f64x4(wr, m5_off + j), load_f64x4(wi, m5_off + j),
+        );
+        let ((y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i), (y4r, y4i, y5r, y5i, y6r, y6i)) =
+            radix7_notwiddle_f64x4(
+                x0r, x0i, t1r, t1i, t2r, t2i, t3r, t3i, t4r, t4i, t5r, t5i, t6r, t6i,
+                c71, c72, c73, s71, ns71, s72, ns72, s73, ns73,
+            );
+        store_f64x4(out_r, j, y0r);
+        store_f64x4(out_r, m + j, y1r);
+        store_f64x4(out_r, m2 + j, y2r);
+        store_f64x4(out_r, m3 + j, y3r);
+        store_f64x4(out_r, m4_off + j, y4r);
+        store_f64x4(out_r, m5_off + j, y5r);
+        store_f64x4(out_r, m6_off + j, y6r);
+        store_f64x4(out_i, j, y0i);
+        store_f64x4(out_i, m + j, y1i);
+        store_f64x4(out_i, m2 + j, y2i);
+        store_f64x4(out_i, m3 + j, y3i);
+        store_f64x4(out_i, m4_off + j, y4i);
+        store_f64x4(out_i, m5_off + j, y5i);
+        store_f64x4(out_i, m6_off + j, y6i);
+        j4 += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) weighted overlap-add accumulation: `out[k] += x[k] * w[k]`.
+#[inline(never)]
+pub fn window_accum_f64_opt(x: &[f64], w: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    requires { length w.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.window_accum64
+                (get_or out.old k canonical_nan)
+                (get_or x.now k canonical_nan)
+                (get_or w.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = fir_mac_f64x4(load_f64x4(out, i), load_f64x4(x, i), load_f64x4(w, i));
+        let r1 = fir_mac_f64x4(load_f64x4(out, i + 4), load_f64x4(x, i + 4), load_f64x4(w, i + 4));
+        let r2 = fir_mac_f64x4(load_f64x4(out, i + 8), load_f64x4(x, i + 8), load_f64x4(w, i + 8));
+        let r3 = fir_mac_f64x4(load_f64x4(out, i + 12), load_f64x4(x, i + 12), load_f64x4(w, i + 12));
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = fir_mac_f64x4(load_f64x4(out, i), load_f64x4(x, i), load_f64x4(w, i));
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = fir_mac64(out[i], x[i], w[i]);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`2 × f64x4`) complex root-product step over a frequency grid:
+/// `(ar[k], ai[k]) = cmul64(ar[k], ai[k], zr[k] - rr, zi[k] - ri)`.
+#[inline(never)]
+pub fn poly_root_mul_step_f64_opt(
+    ar: &mut [f64],
+    ai: &mut [f64],
+    zr: &[f64],
+    zi: &[f64],
+    rr: f64,
+    ri: f64,
+)
+    requires { length ai.old ≡ length ar.old }
+    requires { length zr.now ≡ length ar.old }
+    requires { length zi.now ≡ length ar.old }
+    ensures ar_len { length ar.new ≡ length ar.old }
+    ensures ai_len { length ai.new ≡ length ai.old }
+    ensures elems {
+        (k : ℕ) → k < length ar.old →
+            (canonicalize (get_or ar.new k canonical_nan),
+             canonicalize (get_or ai.new k canonical_nan))
+            ≡ specs.poly_root_mul_step64
+                (get_or ar.old k canonical_nan) (get_or ai.old k canonical_nan)
+                (get_or zr.now k canonical_nan) (get_or zi.now k canonical_nan)
+                rr ri
+    }
+{
+    let n = ar.len();
+    let vrr = f64x4::splat(rr);
+    let vri = f64x4::splat(ri);
+    let limit8 = if n >= 8 { n - 7 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit8 {
+        let d0r = load_f64x4(zr, i) - vrr;
+        let d0i = load_f64x4(zi, i) - vri;
+        let d1r = load_f64x4(zr, i + 4) - vrr;
+        let d1i = load_f64x4(zi, i + 4) - vri;
+        let (n0r, n0i) = cmul_f64x4(load_f64x4(ar, i), load_f64x4(ai, i), d0r, d0i);
+        let (n1r, n1i) = cmul_f64x4(load_f64x4(ar, i + 4), load_f64x4(ai, i + 4), d1r, d1i);
+        store_f64x4(ar, i, n0r);
+        store_f64x4(ar, i + 4, n1r);
+        store_f64x4(ai, i, n0i);
+        store_f64x4(ai, i + 4, n1i);
+        i += 8;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let d0r = load_f64x4(zr, i) - vrr;
+        let d0i = load_f64x4(zi, i) - vri;
+        let (n0r, n0i) = cmul_f64x4(load_f64x4(ar, i), load_f64x4(ai, i), d0r, d0i);
+        store_f64x4(ar, i, n0r);
+        store_f64x4(ai, i, n0i);
+        i += 4;
+    }
+    while i < n {
+        let dr = sub64(zr[i], rr);
+        let di = sub64(zi[i], ri);
+        let (nr, ni) = cmul64(ar[i], ai[i], dr, di);
+        ar[i] = nr;
+        ai[i] = ni;
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) elementwise minimum: `out[k] = a[k].min(b[k])` (IEEE `minNum`).
+#[inline(never)]
+pub fn min_slice_f64_opt(a: &[f64], b: &[f64], out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.min_slice64 (get_or a.now k canonical_nan) (get_or b.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = load_f64x4(a, i).simd_min(load_f64x4(b, i));
+        let r1 = load_f64x4(a, i + 4).simd_min(load_f64x4(b, i + 4));
+        let r2 = load_f64x4(a, i + 8).simd_min(load_f64x4(b, i + 8));
+        let r3 = load_f64x4(a, i + 12).simd_min(load_f64x4(b, i + 12));
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = load_f64x4(a, i).simd_min(load_f64x4(b, i));
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = a[i].min(b[i]);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) elementwise maximum: `out[k] = a[k].max(b[k])` (IEEE `maxNum`).
+#[inline(never)]
+pub fn max_slice_f64_opt(a: &[f64], b: &[f64], out: &mut [f64])
+    requires { length a.now ≡ length out.old }
+    requires { length b.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.max_slice64 (get_or a.now k canonical_nan) (get_or b.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let r0 = load_f64x4(a, i).simd_max(load_f64x4(b, i));
+        let r1 = load_f64x4(a, i + 4).simd_max(load_f64x4(b, i + 4));
+        let r2 = load_f64x4(a, i + 8).simd_max(load_f64x4(b, i + 8));
+        let r3 = load_f64x4(a, i + 12).simd_max(load_f64x4(b, i + 12));
+        store_f64x4(out, i, r0);
+        store_f64x4(out, i + 4, r1);
+        store_f64x4(out, i + 8, r2);
+        store_f64x4(out, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let r0 = load_f64x4(a, i).simd_max(load_f64x4(b, i));
+        store_f64x4(out, i, r0);
+        i += 4;
+    }
+    while i < n {
+        out[i] = a[i].max(b[i]);
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn lerp_f64x4(a: f64x4, b: f64x4, t: f64x4) -> f64x4
+    ensures lanes {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+            ≡ specs.lerp64 (specs.lane_f64 a l) (specs.lane_f64 b l) (specs.lane_f64 t l)
+    }
+{
+    let d = b - a;
+    let p = d * t;
+    a + p
+}
+
+/// 256-bit AVX2 (`f64x4`) trilinear interpolation over 8 corner arrays and 3 normalized coordinates.
+#[inline(never)]
+pub fn trilinear_interp_f64_opt(
+    v000: &[f64],
+    v001: &[f64],
+    v010: &[f64],
+    v011: &[f64],
+    v100: &[f64],
+    v101: &[f64],
+    v110: &[f64],
+    v111: &[f64],
+    tx: &[f64],
+    ty: &[f64],
+    tz: &[f64],
+    out: &mut [f64],
+)
+    requires { length v000.now ≡ length out.old }
+    requires { length v001.now ≡ length out.old }
+    requires { length v010.now ≡ length out.old }
+    requires { length v011.now ≡ length out.old }
+    requires { length v100.now ≡ length out.old }
+    requires { length v101.now ≡ length out.old }
+    requires { length v110.now ≡ length out.old }
+    requires { length v111.now ≡ length out.old }
+    requires { length tx.now ≡ length out.old }
+    requires { length ty.now ≡ length out.old }
+    requires { length tz.now ≡ length out.old }
+    ensures out_len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < length out.old →
+            canonicalize (get_or out.new k canonical_nan)
+            ≡ specs.trilinear64
+                (get_or v000.now k canonical_nan) (get_or v001.now k canonical_nan)
+                (get_or v010.now k canonical_nan) (get_or v011.now k canonical_nan)
+                (get_or v100.now k canonical_nan) (get_or v101.now k canonical_nan)
+                (get_or v110.now k canonical_nan) (get_or v111.now k canonical_nan)
+                (get_or tx.now k canonical_nan) (get_or ty.now k canonical_nan)
+                (get_or tz.now k canonical_nan)
+    }
+{
+    let n = out.len();
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit4 {
+        let vtz = load_f64x4(tz, i);
+        let c00 = lerp_f64x4(load_f64x4(v000, i), load_f64x4(v001, i), vtz);
+        let c01 = lerp_f64x4(load_f64x4(v010, i), load_f64x4(v011, i), vtz);
+        let c10 = lerp_f64x4(load_f64x4(v100, i), load_f64x4(v101, i), vtz);
+        let c11 = lerp_f64x4(load_f64x4(v110, i), load_f64x4(v111, i), vtz);
+        let vty = load_f64x4(ty, i);
+        let c0 = lerp_f64x4(c00, c01, vty);
+        let c1 = lerp_f64x4(c10, c11, vty);
+        let r = lerp_f64x4(c0, c1, load_f64x4(tx, i));
+        store_f64x4(out, i, r);
+        i += 4;
+    }
+    while i < n {
+        let tzi = tz[i];
+        let c00 = fir_mac64(v000[i], sub64(v001[i], v000[i]), tzi);
+        let c01 = fir_mac64(v010[i], sub64(v011[i], v010[i]), tzi);
+        let c10 = fir_mac64(v100[i], sub64(v101[i], v100[i]), tzi);
+        let c11 = fir_mac64(v110[i], sub64(v111[i], v110[i]), tzi);
+        let tyi = ty[i];
+        let c0 = fir_mac64(c00, sub64(c01, c00), tyi);
+        let c1 = fir_mac64(c10, sub64(c11, c10), tyi);
+        out[i] = fir_mac64(c0, sub64(c1, c0), tx[i]);
+        i += 1;
+    }
+}
+
+/// 256-bit AVX2 (`4 × f64x4`) squared-distance accumulation: `acc[k] += (x[k] - c)^2`.
+#[inline(never)]
+pub fn sqdist_accum_f64_opt(x: &[f64], c: f64, acc: &mut [f64])
+    requires { length x.now ≡ length acc.old }
+    ensures acc_len { length acc.new ≡ length acc.old }
+    ensures elems {
+        (k : ℕ) → k < length acc.old →
+            canonicalize (get_or acc.new k canonical_nan)
+            ≡ specs.sqdist_accum64
+                (get_or acc.old k canonical_nan)
+                (get_or x.now k canonical_nan)
+                c
+    }
+{
+    let n = acc.len();
+    let vc = f64x4::splat(c);
+    let limit16 = if n >= 16 { n - 15 } else { 0 };
+    let mut i: usize = 0;
+    while i < limit16 {
+        let d0 = load_f64x4(x, i) - vc;
+        let r0 = fir_mac_f64x4(load_f64x4(acc, i), d0, d0);
+        let d1 = load_f64x4(x, i + 4) - vc;
+        let r1 = fir_mac_f64x4(load_f64x4(acc, i + 4), d1, d1);
+        let d2 = load_f64x4(x, i + 8) - vc;
+        let r2 = fir_mac_f64x4(load_f64x4(acc, i + 8), d2, d2);
+        let d3 = load_f64x4(x, i + 12) - vc;
+        let r3 = fir_mac_f64x4(load_f64x4(acc, i + 12), d3, d3);
+        store_f64x4(acc, i, r0);
+        store_f64x4(acc, i + 4, r1);
+        store_f64x4(acc, i + 8, r2);
+        store_f64x4(acc, i + 12, r3);
+        i += 16;
+    }
+    let limit4 = if n >= 4 { n - 3 } else { 0 };
+    while i < limit4 {
+        let d0 = load_f64x4(x, i) - vc;
+        let r0 = fir_mac_f64x4(load_f64x4(acc, i), d0, d0);
+        store_f64x4(acc, i, r0);
+        i += 4;
+    }
+    while i < n {
+        let d = sub64(x[i], c);
+        acc[i] = fir_mac64(acc[i], d, d);
+        i += 1;
+    }
+}

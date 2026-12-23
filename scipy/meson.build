@@ -795,6 +795,7 @@ configure_file(
 subdir('_build_utils')  
 subdir('_external')
 subdir('_lib')
+subdir('_rattle')
 subdir('linalg')
 subdir('special')
 subdir('sparse')

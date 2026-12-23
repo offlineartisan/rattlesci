@@ -1,0 +1,18 @@
+[package]
+name = "scipy-rattle"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "C ABI over rattle-signal, consumed by the Cython modules in scipy/_rattle"
+publish = false
+
+[lib]
+name = "scipy_rattle"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+rattle = ["rattle-signal/rattle"]
+
+[dependencies]
+rattle-signal = { path = ".." }

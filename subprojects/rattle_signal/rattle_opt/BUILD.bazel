@@ -1,0 +1,32 @@
+load("@rattle//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+rattle_library(
+    name = "rattle_signal_bridge",
+    deps = [
+        "//base:rattle_signal_base",
+        "//opt:rattle_signal_opt",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_exports(
+    name = "exports",
+    crate = ":rattle_signal_bridge",
+)
+
+cc_binary(
+    name = "image",
+    linkshared = True,
+    linkopts = ["-fuse-ld=bfd"],
+    tags = ["manual"],
+    deps = [":exports"],
+)
+
+rattle_join(
+    name = "librattle_signal_rattle.so",
+    crate = ":rattle_signal_bridge",
+    image = ":image",
+    o3 = True,
+    whole_program = True,
+)

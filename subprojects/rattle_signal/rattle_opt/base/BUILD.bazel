@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "rattle_signal_base",
+    deps = [
+        "@rattle_dsp_proofs//dsp_core",
+        "@rattle//library/std",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+rattle_test(
+    name = "rattle_signal_base_test",
+    size = "small",
+    crate = ":rattle_signal_base",
+)

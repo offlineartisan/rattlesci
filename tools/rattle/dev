@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Development entry point for the rattle-signal integration. Run from anywhere in a checkout.
+#
+#   tools/rattle/dev setup              fetch submodules (needed once per worktree)
+#   tools/rattle/dev build              build into build-install/
+#   tools/rattle/dev test <args>        pytest inside build-install; args are pytest args,
+#                                       e.g. --pyargs scipy._rattle scipy.ndimage -n 4
+#   tools/rattle/dev python <args>      python with the built SciPy importable
+#   tools/rattle/dev bench <area>       time an area's cases, SciPy kernel vs rattle-signal
+#   tools/rattle/dev crate              fmt, clippy and tests of the C ABI crate
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$root"
+pixi="${PIXI:-$(mise which pixi --tool pixi@0.87.0 2>/dev/null || command -v pixi)}"
+# Lets worktrees share compiler results despite their different paths.
+export CCACHE_BASEDIR="$root" CCACHE_NOHASHDIR=1
+run() { local env="$1"; shift; "$pixi" run --locked -e "$env" "$@"; }
+site() { find "$root/build-install" -name site-packages -type d | head -1; }
+cmd="${1:?see the header of this script}"; shift
+case "$cmd" in
+  setup) git submodule update --init --depth 1 ;;
+  build) run build build ;;
+  test) cd build-install; PYTHONPATH="$(site)" PYTHONSAFEPATH=1 "$pixi" run --locked \
+          --manifest-path "$root/pixi.toml" -e test python -m pytest -c "$root/pytest.ini" \
+          --rootdir "$(site)" "$@" ;;
+  python) PYTHONPATH="$(site)" PYTHONSAFEPATH=1 run test python "$@" ;;
+  bench) PYTHONPATH="$(site):$root/tools/rattle" OMP_NUM_THREADS=1 run test \
+          taskset -c "${BENCH_CPU:-0}" python "$root/tools/rattle/bench.py" "$@" ;;
+  crate) cd subprojects/rattle_signal; cargo fmt --all --check
+         cargo clippy --offline -p scipy-rattle --all-targets -- -D warnings
+         cargo test --offline --release -p scipy-rattle ;;
+  *) echo "unknown command: $cmd" >&2; exit 2 ;;
+esac
