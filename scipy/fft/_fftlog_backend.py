@@ -3,7 +3,8 @@ from warnings import warn
 from ._basic import rfft, irfft
 from ..special import loggamma, poch
 
-from scipy._lib._array_api import array_namespace, xp_capabilities
+from scipy._lib._array_api import array_namespace, is_numpy, xp_capabilities
+from . import _rattle_fft
 
 __all__ = ['fht', 'ifht', 'fhtoffset']
 
@@ -14,6 +15,10 @@ LN_2 = np.log(2)
 def fht(a, dln, mu, offset=0.0, bias=0.0):
     xp = array_namespace(a)
     a = xp.asarray(a)
+    if is_numpy(xp):
+        res = _rattle_fft.try_fht(a, dln, mu, offset, bias, False)
+        if res is not None:
+            return res
 
     # size of transform
     n = a.shape[-1]
@@ -42,6 +47,10 @@ def fht(a, dln, mu, offset=0.0, bias=0.0):
 def ifht(A, dln, mu, offset=0.0, bias=0.0):
     xp = array_namespace(A)
     A = xp.asarray(A)
+    if is_numpy(xp):
+        res = _rattle_fft.try_fht(A, dln, mu, offset, bias, True)
+        if res is not None:
+            return res
 
     # size of transform
     n = A.shape[-1]
@@ -165,6 +174,9 @@ def fhtoffset(dln, mu, initial=0.0, bias=0.0):
 
     """
 
+    res = _rattle_fft.try_fhtoffset(dln, mu, initial, bias)
+    if res is not None:
+        return res
     lnkr, q = initial, bias
 
     xp = (mu+1+q)/2

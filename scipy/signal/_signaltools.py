@@ -24,6 +24,7 @@ from ._arraytools import axis_slice, axis_reverse, odd_ext, even_ext, const_ext
 from ._filter_design import cheby1, _validate_sos, zpk2sos
 from ._fir_filter_design import firwin
 from ._rattle_sosfilt import _sosfilt
+from ._rattle_sigfilt import _linear_filter, _try_sosfiltfilt
 
 from scipy._lib._array_api import (
     array_namespace, is_torch, is_numpy, xp_copy, xp_size, xp_default_dtype,
@@ -2265,10 +2266,10 @@ def lfilter(b, a, x, axis=-1, zi=None):
             return xp.asarray(out), xp.asarray(zf)
     else:
         if zi is None:
-            result =_sigtools._linear_filter(b, a, x, axis)
+            result = _linear_filter(b, a, x, axis)
             return xp.asarray(result)
         else:
-            out, zf = _sigtools._linear_filter(b, a, x, axis, zi)
+            out, zf = _linear_filter(b, a, x, axis, zi)
             return xp.asarray(out), xp.asarray(zf)
 
 
@@ -5181,6 +5182,10 @@ def sosfiltfilt(sos, x, axis=-1, padtype='odd', padlen=None):
 
     sos, n_sections = _validate_sos(sos)
     x = _validate_x(x)
+
+    rattle_out = _try_sosfiltfilt(sos, x, axis, padtype, padlen)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out)
 
     # `method` is "pad"...
     ntaps = 2 * n_sections + 1

@@ -75,6 +75,7 @@ py3.install_sources([
     '_max_len_seq.py',
     '_peak_finding.py',
     '_polyutils.py',
+    '_rattle_sigfilt.py',
     '_rattle_sosfilt.py',
     '_savitzky_golay.py',
     '_short_time_fft.py',

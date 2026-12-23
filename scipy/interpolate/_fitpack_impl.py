@@ -27,6 +27,10 @@ __all__ = ['splrep', 'splprep', 'splev', 'splint', 'sproot', 'spalde',
 import warnings
 import numpy as np
 from . import _fitpack
+from ._rattle_interp1d import (
+    fitpack_splev as _rattle_splev,
+    fitpack_splint as _rattle_splint,
+)
 from numpy import (atleast_1d, array, ones, zeros, sqrt, ravel, empty, iinfo, asarray)
 
 from scipy._lib._array_api import array_namespace, concat_1d, xp_capabilities
@@ -322,7 +326,7 @@ def splev(x, tck, der=0, ext=0):
         shape = x.shape
         x = atleast_1d(x).ravel()
         if der == 0:
-            y, ier = _fitpack.splev(t, c, k, x, ext)
+            y, ier = _rattle_splev(t, c, k, x, ext)
         else:
             y, ier = _fitpack.splder(t, c, k, der, x, ext)
 
@@ -348,7 +352,7 @@ def splint(a, b, tck, full_output=0):
         return list(map(lambda c, a=a, b=b, t=t, k=k:
                         splint(a, b, [t, c, k]), c))
     else:
-        aint = _fitpack.splint(t, c, k, a, b)
+        aint = _rattle_splint(t, c, k, a, b)
         if full_output:
             return aint, None
         else:

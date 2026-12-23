@@ -10,7 +10,19 @@ from scipy._lib._array_api import array_namespace, xp_promote
 from scipy._lib._util import normalize_axis_index
 
 # From splinemodule.c
-from ._spline import sepfir2d, symiirorder1_ic, symiirorder2_ic_fwd, symiirorder2_ic_bwd
+from ._spline import symiirorder1_ic, symiirorder2_ic_fwd, symiirorder2_ic_bwd
+from ._rattle_sigfilt import (
+    sepfir2d,
+    _try_cspline1d,
+    _try_cspline1d_eval,
+    _try_cspline2d,
+    _try_gauss_spline,
+    _try_qspline1d,
+    _try_qspline1d_eval,
+    _try_qspline2d,
+    _try_symiirorder1,
+    _try_symiirorder2,
+)
 from ._signaltools import lfilter, sosfilt, lfiltic
 from ._arraytools import axis_slice, axis_reverse
 
@@ -131,6 +143,9 @@ def gauss_spline(x, n):
     """
     xp = array_namespace(x)
     x = xp.asarray(x)
+    rattle_out = _try_gauss_spline(x, n)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out)
     signsq = (n + 1) / 12.0
     return 1 / math.sqrt(2 * math.pi * signsq) * xp.exp(-x ** 2 / 2 / signsq)
 
@@ -348,6 +363,10 @@ def cspline1d(signal, lamb=0.0):
     """
     xp = array_namespace(signal)
 
+    rattle_out = _try_cspline1d(signal, lamb)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out)
+
     if lamb != 0.0:
         ret = _cubic_smooth_coeff(signal, lamb)
     else:
@@ -405,6 +424,9 @@ def qspline1d(signal, lamb=0.0):
     if lamb != 0.0:
         raise ValueError("Smoothing quadratic splines not supported yet.")
     else:
+        rattle_out = _try_qspline1d(signal, lamb)
+        if rattle_out is not None:
+            return xp.asarray(rattle_out)
         return xp.asarray(_quadratic_coeff(signal))
 
 
@@ -465,6 +487,10 @@ def qspline2d(signal, lamb=0.0, precision=-1.0):
     if lamb > 0:
         raise ValueError('lambda must be negative or zero')
 
+    rattle_out = _try_qspline2d(signal, lamb, precision)
+    if rattle_out is not None:
+        return rattle_out
+
     # normal quadratic spline
     r = -3 + 2 * math.sqrt(2.0)
     c0 = -r * 8.0
@@ -505,6 +531,10 @@ def cspline2d(signal, lamb=0.0, precision=-1.0):
             precision = 1e-3
         else:
             precision = 1e-6
+
+    rattle_out = _try_cspline2d(signal, lamb, precision)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out)
 
     if lamb <= 1 / 144.0:
         # Normal cubic spline
@@ -574,6 +604,10 @@ def cspline1d_eval(cj, newx, dx=1.0, x0=0):
 
     """
     xp = array_namespace(cj, newx)
+
+    rattle_out = _try_cspline1d_eval(cj, newx, dx, x0)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out)
 
     newx = (np.asarray(newx) - x0) / float(dx)
     cj = np.asarray(cj)
@@ -658,6 +692,10 @@ def qspline1d_eval(cj, newx, dx=1.0, x0=0):
     """
     xp = array_namespace(newx, cj)
 
+    rattle_out = _try_qspline1d_eval(cj, newx, dx, x0)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out)
+
     newx = (np.asarray(newx) - x0) / dx
     res = np.zeros_like(newx)
     if res.size == 0:
@@ -733,6 +771,10 @@ def symiirorder1(signal, c0, z1, precision=-1.0):
     if signal.ndim == 1:
         signal = signal[None, :]
         squeeze_dim = True
+
+    rattle_out = _try_symiirorder1(signal, c0, z1, precision)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out[0] if squeeze_dim else rattle_out)
 
     y0 = symiirorder1_ic(signal, z1, precision)
 
@@ -813,6 +855,10 @@ def symiirorder2(input, r, omega, precision=-1.0):
     if input.ndim == 1:
         input = input[None, :]
         squeeze_dim = True
+
+    rattle_out = _try_symiirorder2(input, r, omega, precision)
+    if rattle_out is not None:
+        return xp.asarray(rattle_out[0] if squeeze_dim else rattle_out)
 
     rsq = r * r
     a2 = 2 * r * math.cos(omega)

@@ -28,6 +28,7 @@ import operator
 from types import GenericAlias
 
 import numpy as np
+from ._rattle_interp1d import bary_rational_eval as _rattle_bary_rational_eval
 import scipy
 
 
@@ -99,6 +100,14 @@ class _BarycentricRational:
         # evaluate rational function in barycentric form.
         z = np.asarray(z)
         zv = np.ravel(z)
+
+        if self._support_values.ndim == 1:
+            r = _rattle_bary_rational_eval(
+                self._support_points, self._support_values, self.weights, zv
+            )
+            if r is not None:
+                res = np.reshape(r, z.shape + self._shape)
+                return np.moveaxis(res, 0, self._axis) if z.ndim > 0 else res
 
         support_values = self._support_values.reshape(
             (self._support_values.shape[0], -1)
@@ -334,6 +343,7 @@ class AAA(_BarycentricRational):
     of the functionality offered by this method.
 
     >>> import numpy as np
+from ._rattle_interp1d import bary_rational_eval as _rattle_bary_rational_eval
     >>> import matplotlib.pyplot as plt
     >>> from scipy.interpolate import AAA
     >>> import warnings
@@ -712,6 +722,7 @@ class FloaterHormannInterpolator(_BarycentricRational):
     the polynomial interpolation fails due to Runge's phenomenon.
 
     >>> import numpy as np
+from ._rattle_interp1d import bary_rational_eval as _rattle_bary_rational_eval
     >>> from scipy.interpolate import (FloaterHormannInterpolator,
     ...                                BarycentricInterpolator)
     >>> def f(x):

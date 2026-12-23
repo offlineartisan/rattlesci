@@ -35,6 +35,7 @@ import numpy as np
 
 from scipy._lib._array_api import array_namespace
 from ._upfirdn_apply import _output_len, _apply, mode_enum
+from ._rattle_sigfilt import _try_upfirdn
 
 __all__ = ['upfirdn', '_output_len']
 
@@ -84,6 +85,10 @@ class _UpFIRDn:
         if self._up < 1 or self._down < 1:
             raise ValueError('Both up and down must be >= 1')
         # This both transposes, and "flips" each phase for filtering
+        self._h_orig = np.ascontiguousarray(h)
+        self._h_finite = bool(
+            self._output_type.char in "fd" and np.all(np.isfinite(self._h_orig))
+        )
         self._h_trans_flip = _pad_h(h, self._up)
         self._h_trans_flip = np.ascontiguousarray(self._h_trans_flip)
         self._h_len_orig = len(h)
@@ -96,10 +101,17 @@ class _UpFIRDn:
         # when allocating large array on platforms where intp is 32 bits.
         output_shape = np.asarray(x.shape, dtype=np.int64)
         output_shape[axis] = output_len
-        out = np.zeros(output_shape, dtype=self._output_type, order='C')
         axis = axis % x.ndim
         mode = _check_mode(mode)
-        _apply(np.asarray(x, self._output_type),
+        x_arr = np.asarray(x, self._output_type)
+        rattle_out = _try_upfirdn(
+            self._h_orig, self._h_finite, x_arr, output_shape,
+            self._up, self._down, axis, mode, cval, self._output_type
+        )
+        if rattle_out is not None:
+            return rattle_out
+        out = np.zeros(output_shape, dtype=self._output_type, order='C')
+        _apply(x_arr,
                self._h_trans_flip, out,
                self._up, self._down, axis, mode, cval)
         return out

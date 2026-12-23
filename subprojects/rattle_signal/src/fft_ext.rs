@@ -14,8 +14,8 @@ use std::cell::RefCell;
 use std::f64::consts::{FRAC_1_SQRT_2, LN_2, PI, SQRT_2};
 
 use crate::fft::{
-    DctNorm, dct_f64, dst_f64, fft_f64, fft_inplace_f64, idct_f64, idst_f64, ifft_f64,
-    ifft_inplace_f64, irfft_f64, is_5smooth, rfft_f64,
+    DctNorm, dct_f64, dst_f64, exact_unit_root, fft_f64, fft_inplace_f64, idct_f64, idst_f64,
+    ifft_f64, ifft_inplace_f64, irfft_f64, is_5smooth, rfft_f64,
 };
 use crate::rattle_ffi::{
     cmul_split_f64, fft_stockham_radix3_stage_f64, fft_stockham_radix4_stage_f64,
@@ -652,7 +652,6 @@ impl Stockham7Plan {
         radices.extend(std::iter::repeat_n(5, pow5));
         radices.extend(std::iter::repeat_n(3, pow3));
 
-        let sign = if inverse { 1.0_f64 } else { -1.0_f64 };
         let mut stages = Vec::with_capacity(radices.len());
         let mut m = 1usize;
         for &radix in &radices {
@@ -662,11 +661,10 @@ impl Stockham7Plan {
             } else {
                 let mut wr = Vec::with_capacity((radix - 1) * m);
                 let mut wi = Vec::with_capacity((radix - 1) * m);
-                let step = sign * 2.0 * PI / ((radix * m) as f64);
+                let den = (radix * m) as u64;
                 for p in 1..radix {
-                    let p_step = step * (p as f64);
                     for j in 0..m {
-                        let (s_val, c_val) = (p_step * (j as f64)).sin_cos();
+                        let (c_val, s_val) = exact_unit_root((p * j) as u64, den, inverse);
                         wr.push(c_val);
                         wi.push(s_val);
                     }

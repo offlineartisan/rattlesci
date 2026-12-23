@@ -592,6 +592,47 @@ struct StockhamPlan {
     stages: Vec<StockhamStage>,
 }
 
+/// Exact octant-reduced `(cos, sin)` of `±2*pi * num / den` with exact `0.0` / `±1.0` on axes.
+#[inline]
+pub(crate) fn exact_unit_root(num: u64, den: u64, positive: bool) -> (f64, f64) {
+    let k = num % den;
+    if k == 0 {
+        return (1.0, 0.0);
+    }
+    let k8 = (k as u128) * 8;
+    let d = den as u128;
+    let octant = (k8 / d) as u8;
+    let rem = k8 % d;
+    let (c, s) = if rem == 0 {
+        match octant {
+            0 => (1.0, 0.0),
+            1 => (FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+            2 => (0.0, 1.0),
+            3 => (-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+            4 => (-1.0, 0.0),
+            5 => (-FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+            6 => (0.0, -1.0),
+            _ => (FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+        }
+    } else {
+        // Reduce angle into (0, pi/4) using exact integer remainder.
+        let (frac, swap) = if octant & 1 == 0 {
+            (rem as f64 / d as f64, false)
+        } else {
+            ((d - rem) as f64 / d as f64, true)
+        };
+        let (sa, ca) = (frac * std::f64::consts::FRAC_PI_4).sin_cos();
+        let (a, b) = if swap { (sa, ca) } else { (ca, sa) };
+        match octant >> 1 {
+            0 => (a, b),
+            1 => (-b, a),
+            2 => (-a, -b),
+            _ => (b, -a),
+        }
+    };
+    if positive { (c, s) } else { (c, -s) }
+}
+
 impl StockhamPlan {
     fn new(n: usize, inverse: bool) -> Self {
         let mut rem = n;
@@ -638,7 +679,6 @@ impl StockhamPlan {
         radices.extend(std::iter::repeat_n(5, pow5));
         radices.extend(std::iter::repeat_n(3, pow3));
 
-        let sign = if inverse { 1.0_f64 } else { -1.0_f64 };
         let mut stages = Vec::with_capacity(radices.len());
         let mut m = 1usize;
         for &radix in &radices {
@@ -648,11 +688,10 @@ impl StockhamPlan {
             } else {
                 let mut wr = Vec::with_capacity((radix - 1) * m);
                 let mut wi = Vec::with_capacity((radix - 1) * m);
-                let step = sign * 2.0 * PI / ((radix * m) as f64);
+                let den = (radix * m) as u64;
                 for p in 1..radix {
-                    let p_step = step * (p as f64);
                     for j in 0..m {
-                        let (s_val, c_val) = (p_step * (j as f64)).sin_cos();
+                        let (c_val, s_val) = exact_unit_root((p * j) as u64, den, inverse);
                         wr.push(c_val);
                         wi.push(s_val);
                     }
@@ -720,11 +759,11 @@ fn with_rfft_plan<R>(n: usize, f: impl FnOnce(&RfftPlan) -> R) -> R {
             return f(&cache[pos]);
         }
         let m = n / 2;
-        let step = -PI / (m as f64);
+        let den = (2 * m) as u64;
         let mut wr = Vec::with_capacity(m);
         let mut wi = Vec::with_capacity(m);
         for k in 0..m {
-            let (s, c) = (step * (k as f64)).sin_cos();
+            let (c, s) = exact_unit_root(k as u64, den, false);
             wr.push(c);
             wi.push(s);
         }
@@ -1203,16 +1242,93 @@ fn fft_bluestein_inplace(re: &mut [f64], im: &mut [f64], inverse: bool) {
     if n <= 1 {
         return;
     }
+    if is_5smooth(n) {
+        fft_pow2_inplace(re, im, inverse);
+        return;
+    }
+    if n <= 13 {
+        let mut out_r = [0.0_f64; 13];
+        let mut out_i = [0.0_f64; 13];
+        let n_u64 = n as u64;
+        for k in 0..n {
+            let mut sr = 0.0_f64;
+            let mut si = 0.0_f64;
+            for j in 0..n {
+                let (c, s) = exact_unit_root(((j * k) % n) as u64, n_u64, inverse);
+                sr += re[j] * c - im[j] * s;
+                si += re[j] * s + im[j] * c;
+            }
+            out_r[k] = sr;
+            out_i[k] = si;
+        }
+        re.copy_from_slice(&out_r[..n]);
+        im.copy_from_slice(&out_i[..n]);
+        return;
+    }
+    for &p in &[2usize, 3, 5, 7, 11, 13] {
+        if n.is_multiple_of(p) {
+            let q = n / p;
+            let mut sub_r = vec![0.0_f64; n];
+            let mut sub_i = vec![0.0_f64; n];
+            for r in 0..p {
+                let base = r * q;
+                for j in 0..q {
+                    sub_r[base + j] = re[p * j + r];
+                    sub_i[base + j] = im[p * j + r];
+                }
+                fft_bluestein_inplace(
+                    &mut sub_r[base..base + q],
+                    &mut sub_i[base..base + q],
+                    inverse,
+                );
+            }
+            let n_u64 = n as u64;
+            let p_u64 = p as u64;
+            let mut wp_r = [[0.0_f64; 13]; 13];
+            let mut wp_i = [[0.0_f64; 13]; 13];
+            for s in 0..p {
+                for r in 0..p {
+                    let (c, si) = exact_unit_root(((r * s) % p) as u64, p_u64, inverse);
+                    wp_r[s][r] = c;
+                    wp_i[s][r] = si;
+                }
+            }
+            let mut tr = [0.0_f64; 13];
+            let mut ti = [0.0_f64; 13];
+            for k in 0..q {
+                tr[0] = sub_r[k];
+                ti[0] = sub_i[k];
+                for r in 1..p {
+                    let yr = sub_r[r * q + k];
+                    let yi = sub_i[r * q + k];
+                    let (c, s) = exact_unit_root((r * k) as u64, n_u64, inverse);
+                    tr[r] = yr * c - yi * s;
+                    ti[r] = yr * s + yi * c;
+                }
+                for s in 0..p {
+                    let mut sum_r = tr[0];
+                    let mut sum_i = ti[0];
+                    for r in 1..p {
+                        let c = wp_r[s][r];
+                        let si = wp_i[s][r];
+                        sum_r += tr[r] * c - ti[r] * si;
+                        sum_i += tr[r] * si + ti[r] * c;
+                    }
+                    re[k + s * q] = sum_r;
+                    im[k + s * q] = sum_i;
+                }
+            }
+            return;
+        }
+    }
     let m = (2 * n - 1).next_power_of_two();
-    let sign = if inverse { 1.0_f64 } else { -1.0_f64 };
     let two_n = (2 * n) as u128;
 
     let mut chirp_r = Vec::with_capacity(n);
     let mut chirp_i = Vec::with_capacity(n);
     for k in 0..n {
-        let k2_mod = ((k as u128) * (k as u128)) % two_n;
-        let angle = sign * PI * (k2_mod as f64) / (n as f64);
-        let (s, c) = angle.sin_cos();
+        let k2_mod = (((k as u128) * (k as u128)) % two_n) as u64;
+        let (c, s) = exact_unit_root(k2_mod, two_n as u64, inverse);
         chirp_r.push(c);
         chirp_i.push(s);
     }
@@ -1362,14 +1478,18 @@ pub fn rfft_f64(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
                 let (left, right) = scratch.split_at_mut(m + SCRATCH_SET_PAD);
                 let zr = &mut left[..m];
                 let zi = &mut right[..m];
+                let mut dc = 0.0_f64;
+                let mut nyq = 0.0_f64;
                 for (k, pair) in x.as_chunks::<2>().0.iter().enumerate() {
                     zr[k] = pair[0];
                     zi[k] = pair[1];
+                    dc += pair[0] + pair[1];
+                    nyq += pair[0] - pair[1];
                 }
                 fft_pow2_with_result(zr, zi, false, |fr, fi| {
-                    out_r[0] = fr[0] + fi[0];
+                    out_r[0] = dc;
                     out_i[0] = 0.0;
-                    out_r[m] = fr[0] - fi[0];
+                    out_r[m] = nyq;
                     out_i[m] = 0.0;
                     let half = m / 2;
                     with_rfft_plan(n, |plan| {
@@ -1407,14 +1527,16 @@ pub fn rfft_f64(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
 
         let mut zr = Vec::with_capacity(m + 1);
         let mut zi = Vec::with_capacity(m + 1);
+        let mut dc = 0.0_f64;
+        let mut nyq = 0.0_f64;
         for pair in x.as_chunks::<2>().0 {
             zr.push(pair[0]);
             zi.push(pair[1]);
+            dc += pair[0] + pair[1];
+            nyq += pair[0] - pair[1];
         }
         fft_inplace_f64(&mut zr, &mut zi);
 
-        let dc = zr[0] + zi[0];
-        let nyq = zr[0] - zi[0];
         zr[0] = dc;
         zi[0] = 0.0;
         zr.push(nyq);
@@ -1495,6 +1617,8 @@ pub fn irfft_f64(re: &[f64], im: &[f64], n: Option<usize>) -> Vec<f64> {
         let mut zi = vec![0.0_f64; m];
         zr[0] = 0.5 * (re[0] + re[m]);
         zi[0] = 0.5 * (re[0] - re[m]);
+        let mut even_all_zero = zr[0] == 0.0 && zi[0].is_finite();
+        let mut odd_all_zero = zi[0] == 0.0 && zr[0].is_finite();
         with_rfft_plan(out_n, |plan| {
             let wr = &plan.wr;
             let wi = &plan.wi;
@@ -1507,6 +1631,12 @@ pub fn irfft_f64(re: &[f64], im: &[f64], n: Option<usize>) -> Vec<f64> {
                 let ei = 0.5 * (xi - xmi);
                 let dr = 0.5 * (xr - xmr);
                 let di = 0.5 * (xi + xmi);
+                if er != 0.0 || ei != 0.0 || !dr.is_finite() || !di.is_finite() {
+                    even_all_zero = false;
+                }
+                if dr != 0.0 || di != 0.0 || !er.is_finite() || !ei.is_finite() {
+                    odd_all_zero = false;
+                }
                 let c = wr[k];
                 let s = -wi[k]; // sin(+pi * k / m) = -sin(-pi * k / m)
                 let or = dr * c - di * s;
@@ -1519,8 +1649,8 @@ pub fn irfft_f64(re: &[f64], im: &[f64], n: Option<usize>) -> Vec<f64> {
         ifft_inplace_f64(&mut zr, &mut zi);
         let mut out = Vec::with_capacity(out_n);
         for k in 0..m {
-            out.push(zr[k]);
-            out.push(zi[k]);
+            out.push(if even_all_zero { 0.0 } else { zr[k] });
+            out.push(if odd_all_zero { 0.0 } else { zi[k] });
         }
         out
     } else {

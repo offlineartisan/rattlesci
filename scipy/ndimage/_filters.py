@@ -41,6 +41,7 @@ from . import _ni_support
 from . import _nd_image
 from . import _ni_docstrings
 from . import _rank_filter_1d
+from . import _rattle_ndfilters
 
 __all__ = ['correlate1d', 'convolve1d', 'gaussian_filter1d', 'gaussian_filter',
            'prewitt', 'sobel', 'generic_laplace', 'laplace',
@@ -606,7 +607,12 @@ def correlate1d(input, weights, axis=-1, output=None, mode="reflect",
         raise ValueError('Invalid origin; origin must satisfy '
                          '-(len(weights) // 2) <= origin <= '
                          '(len(weights)-1) // 2')
+    raw_mode = mode
     mode = _ni_support._extend_mode_to_code(mode)
+    if (not (isinstance(raw_mode, str) and raw_mode.startswith('grid-'))
+            and _rattle_ndfilters._try_correlate1d(input, weights, axis, output,
+                                                   mode, cval, origin)):
+        return output
     _nd_image.correlate1d(input, weights, axis, output, mode, cval,
                           origin)
     return output
@@ -749,6 +755,14 @@ def gaussian_filter1d(input, sigma, axis=-1, order=0, output=None,
         lw = radius
     if not isinstance(lw, numbers.Integral) or lw < 0:
         raise ValueError('Radius must be a nonnegative integer.')
+    if _rattle_ndfilters._GAUSSIAN1D.on:
+        inp_arr = np.asarray(input)
+        out_arr = _ni_support._get_output(output, inp_arr)
+        ax = normalize_axis_index(axis, inp_arr.ndim)
+        if _rattle_ndfilters._try_gaussian_filter1d(inp_arr, out_arr, sigma, ax,
+                                                    order, mode, cval, truncate,
+                                                    radius):
+            return out_arr
     # Since we are calling correlate, not convolve, revert the kernel
     weights = _gaussian_kernel1d(sigma, order, lw)[::-1]
     return correlate1d(input, weights, axis, output, mode, cval, 0)
@@ -849,9 +863,14 @@ def gaussian_filter(input, sigma, order=0, output=None,
     sigmas = _ni_support._normalize_sequence(sigma, num_axes)
     modes = _ni_support._normalize_sequence(mode, num_axes)
     radiuses = _ni_support._normalize_sequence(radius, num_axes)
+    orig_axes = axes
     axes = [(axes[ii], sigmas[ii], orders[ii], modes[ii], radiuses[ii])
             for ii in range(num_axes) if sigmas[ii] > 1e-15]
     if len(axes) > 0:
+        if _rattle_ndfilters._try_gaussian_filter_nd(input, output, sigmas, orders,
+                                                     modes, radiuses, cval,
+                                                     truncate, orig_axes):
+            return output
         for axis, sigma, order, mode, radius in axes:
             gaussian_filter1d(input, sigma, axis, order, output,
                               mode, cval, truncate, radius=radius)
@@ -916,6 +935,9 @@ def prewitt(input, axis=-1, output=None, mode="reflect", cval=0.0):
     axis = normalize_axis_index(axis, input.ndim)
     output = _ni_support._get_output(output, input)
     modes = _ni_support._normalize_sequence(mode, input.ndim)
+    if (input.ndim == 2 and modes[0] == modes[1]
+            and _rattle_ndfilters._try_prewitt2d(input, axis, output, modes[0], cval)):
+        return output
     correlate1d(input, [-1, 0, 1], axis, output, modes[axis], cval, 0)
     axes = [ii for ii in range(input.ndim) if ii != axis]
     for ii in axes:
@@ -974,6 +996,9 @@ def sobel(input, axis=-1, output=None, mode="reflect", cval=0.0):
     axis = normalize_axis_index(axis, input.ndim)
     output = _ni_support._get_output(output, input)
     modes = _ni_support._normalize_sequence(mode, input.ndim)
+    if (input.ndim == 2 and modes[0] == modes[1]
+            and _rattle_ndfilters._try_sobel2d(input, axis, output, modes[0], cval)):
+        return output
     correlate1d(input, [-1, 0, 1], axis, output, modes[axis], cval, 0)
     axes = [ii for ii in range(input.ndim) if ii != axis]
     for ii in axes:
@@ -1068,6 +1093,13 @@ def laplace(input, output=None, mode="reflect", cval=0.0, *, axes=None):
     """
     def derivative2(input, axis, output, mode, cval):
         return correlate1d(input, [1, -2, 1], axis, output, mode, cval, 0)
+    if _rattle_ndfilters._LAPLACE2D.on:
+        inp_arr = np.asarray(input)
+        ax = _ni_support._check_axes(axes, inp_arr.ndim)
+        if inp_arr.ndim == 2 and ax == (0, 1):
+            out_arr = _ni_support._get_output(output, inp_arr)
+            if _rattle_ndfilters._try_laplace2d(inp_arr, out_arr, mode, cval, ax):
+                return out_arr
     return generic_laplace(input, derivative2, output, mode, cval, axes=axes)
 
 
@@ -1132,6 +1164,13 @@ def gaussian_laplace(input, sigma, output=None, mode="reflect",
         for s, ax in zip(sigma, axes):
             sigma_temp[ax] = s
         sigma = sigma_temp
+
+    if _rattle_ndfilters._GAUSS_LAPLACE.on and num_axes == input.ndim:
+        out_arr = _ni_support._get_output(output, input)
+        if _rattle_ndfilters._try_gaussian_laplace(input, out_arr, sigma, mode,
+                                                   cval, axes, kwargs):
+            return out_arr
+        output = out_arr
 
     return generic_laplace(input, derivative2, output, mode, cval,
                            extra_arguments=(sigma,),
@@ -1245,6 +1284,16 @@ def gaussian_gradient_magnitude(input, sigma, output=None,
         return gaussian_filter(input, sigma, order, output, mode,
                                cval, **kwargs)
 
+    if _rattle_ndfilters._GAUSS_GRAD_MAG.on:
+        ax_norm = _ni_support._check_axes(axes, input.ndim)
+        if len(ax_norm) == input.ndim:
+            sigmas = _ni_support._normalize_sequence(sigma, len(ax_norm))
+            out_arr = _ni_support._get_output(output, input)
+            if _rattle_ndfilters._try_gaussian_gradient_magnitude(
+                    input, out_arr, sigmas, mode, cval, ax_norm, kwargs):
+                return out_arr
+            output = out_arr
+
     return generic_gradient_magnitude(input, derivative, output, mode,
                                       cval, extra_arguments=(sigma,),
                                       extra_keywords=kwargs, axes=axes)
@@ -1301,7 +1350,15 @@ def _correlate_or_convolve(input, weights, output, mode, cval, origin,
         output = _ni_support._get_output(output.dtype, input)
     if not isinstance(mode, str) and isinstance(mode, Iterable):
         raise RuntimeError("A sequence of modes is not supported")
+    raw_mode = mode
     mode = _ni_support._extend_mode_to_code(mode)
+    if (not (isinstance(raw_mode, str) and raw_mode.startswith('grid-'))
+            and _rattle_ndfilters._try_correlate_or_convolve_2d(
+                input, weights, output, mode, cval, origins, False)):
+        if temp_needed:
+            temp[...] = output
+            output = temp
+        return output
     _nd_image.correlate(input, weights, output, mode, cval, origins)
     if temp_needed:
         temp[...] = output
@@ -1537,8 +1594,13 @@ def uniform_filter1d(input, size, axis=-1, output=None,
                                      complex_output=complex_output)
     if (size // 2 + origin < 0) or (size // 2 + origin >= size):
         raise ValueError('invalid origin')
+    raw_mode = mode
     mode = _ni_support._extend_mode_to_code(mode)
     if not complex_output:
+        if (not (isinstance(raw_mode, str) and raw_mode.startswith('grid-'))
+                and _rattle_ndfilters._try_uniform_filter1d(
+                    input, size, axis, output, mode, cval, origin)):
+            return output
         _nd_image.uniform_filter1d(input, size, axis, output, mode, cval,
                                    origin)
     else:
@@ -1609,9 +1671,13 @@ def uniform_filter(input, size=3, output=None, mode="reflect",
     sizes = _ni_support._normalize_sequence(size, num_axes)
     origins = _ni_support._normalize_sequence(origin, num_axes)
     modes = _ni_support._normalize_sequence(mode, num_axes)
+    orig_axes = axes
     axes = [(axes[ii], sizes[ii], origins[ii], modes[ii])
             for ii in range(num_axes) if sizes[ii] > 1]
     if len(axes) > 0:
+        if _rattle_ndfilters._try_uniform_filter_nd(input, output, sizes, origins,
+                                                    modes, cval, orig_axes):
+            return output
         for axis, size, origin, mode in axes:
             uniform_filter1d(input, int(size), axis, output, mode,
                              cval, origin)
@@ -1672,7 +1738,12 @@ def minimum_filter1d(input, size, axis=-1, output=None,
     output = _ni_support._get_output(output, input)
     if (size // 2 + origin < 0) or (size // 2 + origin >= size):
         raise ValueError('invalid origin')
+    raw_mode = mode
     mode = _ni_support._extend_mode_to_code(mode)
+    if (not (isinstance(raw_mode, str) and raw_mode.startswith('grid-'))
+            and _rattle_ndfilters._try_minmax1d(input, size, axis, output, mode,
+                                                cval, origin, True)):
+        return output
     _nd_image.min_or_max_filter1d(input, size, axis, output, mode, cval,
                                   origin, 1)
     return output
@@ -1729,7 +1800,12 @@ def maximum_filter1d(input, size, axis=-1, output=None,
     output = _ni_support._get_output(output, input)
     if (size // 2 + origin < 0) or (size // 2 + origin >= size):
         raise ValueError('invalid origin')
+    raw_mode = mode
     mode = _ni_support._extend_mode_to_code(mode)
+    if (not (isinstance(raw_mode, str) and raw_mode.startswith('grid-'))
+            and _rattle_ndfilters._try_minmax1d(input, size, axis, output, mode,
+                                                cval, origin, False)):
+        return output
     _nd_image.min_or_max_filter1d(input, size, axis, output, mode, cval,
                                   origin, 0)
     return output
@@ -1777,6 +1853,7 @@ def _min_or_max_filter(input, size, footprint, structure, output, mode,
         origins = _ni_support._normalize_sequence(origin, num_axes)
         sizes = _ni_support._normalize_sequence(size, num_axes)
         modes = _ni_support._normalize_sequence(mode, num_axes)
+        orig_axes = axes
         axes = [(axes[ii], sizes[ii], origins[ii], modes[ii])
                 for ii in range(len(axes)) if sizes[ii] > 1]
         if minimum:
@@ -1784,9 +1861,12 @@ def _min_or_max_filter(input, size, footprint, structure, output, mode,
         else:
             filter_ = maximum_filter1d
         if len(axes) > 0:
-            for axis, size, origin, mode in axes:
-                filter_(input, int(size), axis, output, mode, cval, origin)
-                input = output
+            if not _rattle_ndfilters._try_minmax2d(input, output, sizes, origins,
+                                                   modes, cval, orig_axes,
+                                                   bool(minimum)):
+                for axis, size, origin, mode in axes:
+                    filter_(input, int(size), axis, output, mode, cval, origin)
+                    input = output
         else:
             output[...] = input[...]
     else:
@@ -1958,9 +2038,11 @@ def _rank_filter(input, rank, size=None, footprint=None, output=None,
     if not footprint.flags.contiguous:
         footprint = footprint.copy()
     filter_size = np.where(footprint, 1, 0).sum()
+    raw_percentile = None
     if operation == 'median':
         rank = filter_size // 2
     elif operation == 'percentile':
+        raw_percentile = rank
         percentile = rank
         if percentile < 0.0:
             percentile += 100.0
@@ -1991,7 +2073,25 @@ def _rank_filter(input, rank, size=None, footprint=None, output=None,
             raise RuntimeError(
                 "A sequence of modes is not supported by non-separable rank "
                 "filters")
+        raw_mode = mode
         mode = _ni_support._extend_mode_to_code(mode, is_filter=True)
+        served = False
+        if operation == 'median':
+            served = _rattle_ndfilters._try_median(input, output, footprint,
+                                                   origins, raw_mode, cval)
+        elif operation == 'percentile':
+            served = _rattle_ndfilters._try_percentile1d(input, output,
+                                                         raw_percentile,
+                                                         footprint, origins,
+                                                         raw_mode, cval)
+        else:
+            served = _rattle_ndfilters._try_rank(input, output, rank, footprint,
+                                                 origins, raw_mode, cval)
+        if served:
+            if temp_needed:
+                temp[...] = output
+                output = temp
+            return output
         # Some corner cases are currently not allowed to use the
         # "new"/fast 1D rank filter code, including when the
         # footprint is large compared to the array size.

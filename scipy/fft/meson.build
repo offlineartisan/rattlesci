@@ -7,6 +7,7 @@ python_sources = [
   '_fftlog.py',
   '_fftlog_backend.py',
   '_helper.py',
+  '_rattle_fft.py',
   '_realtransforms.py',
   '_realtransforms_backend.py'
 ]

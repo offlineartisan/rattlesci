@@ -10,6 +10,7 @@ from scipy.linalg import (get_lapack_funcs, LinAlgError,
                           solve, solve_banded)
 from scipy.optimize import minimize_scalar
 from . import _dierckx
+from ._rattle_interp1d import evaluate_spline as _rattle_evaluate_spline
 from . import _fitpack_impl
 from scipy.sparse import csr_array
 from scipy.special import poch
@@ -250,7 +251,7 @@ class _BSpline:
         cc = cc.reshape(cc.shape[0], -1)
 
         # heavy lifting: actually perform the evaluations
-        out = _dierckx.evaluate_spline(self.t, cc, self.k, x, nu, extrapolate)
+        out = _rattle_evaluate_spline(self.t, cc, self.k, x, nu, extrapolate)
 
         if is_complex:
             out = out.view(complex)

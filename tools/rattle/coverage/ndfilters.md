@@ -1,0 +1,35 @@
+# `ndfilters` coverage
+
+Measured on pure-Rust backend (`backend: rust`, `OMP_NUM_THREADS=1`, `taskset -c 0`).
+
+| Crate item | Route | Notes |
+|---|---|---|
+| `NdMode` | all filter routes | Maps codes `0..=4` (`nearest`, `wrap`, `reflect`, `mirror`, `constant`); declines `grid-*` modes |
+| `correlate1d_f64` | `ndimage.correlate1d` | `default=False` (w=5 128: 0.90x, w=5 65536: 1.06x, w=15 65536: 0.94x, w=5 512x512: 0.97x). Strided N-D via `nd::map_lines`, aliasing-safe, `f64` native, finite weights/cval; also serves `convolve1d` |
+| `convolve1d_f64` | — | Unused directly: `scipy.ndimage.convolve1d` reverses weights/adjusts origin and delegates to `correlate1d` |
+| `correlate_2d_nd_f64`, `convolve_2d_nd_f64` | `ndimage.correlate` | `default=False` (3x3 64x64: 1.98x, 3x3 512x512: 0.66x, 5x5 512x512: 1.08x). 2D C-contiguous `f64`, `origin` validated, finite weights/cval; `convolve` flips weights/origin in `_correlate_or_convolve` and uses the same route; `rsci_convolve_2d_f64` also exported in C ABI |
+| `gaussian_kernel1d` | `ndimage.gaussian_filter1d` | Called in `rsci_gaussian_filter1d_f64` when explicit `radius` is passed so `truncate` and `radius` match bit-for-bit (satisfies upstream `test_gaussian_radius`). No separate route (tiny setup helper) |
+| `gaussian_filter1d_f64` | `ndimage.gaussian_filter1d` | `default=True` (128: 2.27x, 65536: 2.14x, 512x512: 1.88x). Strided N-D via `nd::map_lines`, `f64` native, `sigma > 1e-15`, valid `order >= 0`, `truncate` or `radius` |
+| `gaussian_filter2d_f64` | `ndimage.gaussian_filter2d` | `default=True` (64x64: 2.13x, 512x512: 2.12x). 2D C-contiguous `f64`, `order=(0,0)`, `radius=None`, single mode, `axes=(0,1)` |
+| `gaussian_filter3d_f64` | `ndimage.gaussian_filter3d` | `default=True` (8x16x16: 2.23x, 32x64x64: 2.99x). 3D C-contiguous `f64`, `order=(0,0,0)`, `radius=None`, single mode, `axes=(0,1,2)` |
+| `uniform_filter1d_f64` | `ndimage.uniform_filter1d` | `default=True`, auto-gated to `inp.size >= 1024` (128: 0.92x skipped, 1024: 1.08x, 4096: 1.26x, 65536: 1.43x). Strided N-D via `nd::map_lines`, aliasing-safe, `f64` native |
+| `uniform_filter2d_f64` | `ndimage.uniform_filter2d` | `default=True` (64x64: 2.11x, 512x512: 2.18x). 2D C-contiguous `f64`, `origin=(0,0)`, single mode, `axes=(0,1)` |
+| `uniform_filter3d_f64` | `ndimage.uniform_filter3d` | `default=True` (8x16x16: 2.10x, 32x64x64: 5.10x). 3D C-contiguous `f64`, `origin=(0,0,0)`, single mode, `axes=(0,1,2)` |
+| `sobel_2d_f64` | `ndimage.sobel2d` | `default=True` (64x64: 2.38x, 512x512: 2.28x). 2D C-contiguous `f64`, `axis in (0,1)`, single mode; declines `mode='constant'` with `cval != 0` because non-zero `cval` does not commute across passes |
+| `prewitt_2d_f64` | `ndimage.prewitt2d` | `default=True` (64x64: 2.38x, 512x512: 2.27x). Same guards as `sobel2d` |
+| `laplace_2d_f64` | `ndimage.laplace2d` | `default=True` (64x64: 2.38x, 512x512: 3.00x). 2D C-contiguous `f64`, `axes=(0,1)`, single mode |
+| `gaussian_laplace_1d_f64`, `gaussian_laplace_2d_f64`, `gaussian_laplace_3d_f64` | `ndimage.gaussian_laplace` | `default=True` (64x64: 1.88x, 512x512: 1.51x). 1D/2D/3D C-contiguous `f64`, all axes, single mode, `truncate` only (declines `radius`) |
+| `gaussian_gradient_magnitude_1d_f64`, `gaussian_gradient_magnitude_2d_f64`, `gaussian_gradient_magnitude_3d_f64` | `ndimage.gaussian_gradient_magnitude` | `default=True` (64x64: 1.72x, 512x512: 1.39x). Same guards as `gaussian_laplace` |
+| `minimum_filter1d_f64` | `ndimage.minimum_filter1d` | `default=True`, auto-gated to `inp.size >= 1024` (128: 0.91x skipped, 1024: 1.02x, 65536: 2.68x). Strided N-D via `nd::map_lines`, `origin=0`, declines NaNs (IEEE `minNum` differs from SciPy deque on NaNs) |
+| `maximum_filter1d_f64` | `ndimage.maximum_filter1d` | `default=True`, auto-gated to `inp.size >= 1024` (128: 0.91x skipped, 65536: 2.53x). Same guards as `minimum_filter1d` |
+| `minimum_filter2d_f64` | `ndimage.minimum_filter2d` | `default=True` (64x64: 1.56x, 512x512: 1.79x). 2D C-contiguous `f64`, full box window, `origin=(0,0)`, single mode, declines NaNs |
+| `maximum_filter2d_f64` | `ndimage.maximum_filter2d` | `default=True` (64x64: 1.64x, 512x512: 1.79x). Same guards as `minimum_filter2d` |
+| `median_filter1d_f64`, `median_filter2d_f64` | `ndimage.median_filter` | `default=True`, auto-gated to `ndim == 2` (1D sz=5 128: 0.85x skipped, 1D sz=5 65536: 1.11x; 2D 3x3 128x128: 1.30x, 2D 5x5 128x128: 2.06x). Full box window, `origin=0`, single mode, declines NaNs |
+| `percentile_filter1d_f64` | `ndimage.percentile_filter` | `default=False` (1D sz=7 65536: 0.69x vs SciPy `_rank_filter_1d`). C-contiguous `f64`, `origin=0`, declines NaNs |
+| `rank_filter1d_f64`, `rank_filter2d_f64` | `ndimage.rank_filter` | `default=True`, auto-gated to `ndim == 2` (1D sz=7 65536: 0.63x skipped; 2D 3x3 128x128: 1.26x, 2D 5x5 128x128: 2.23x). Full box window, `origin=0`, single mode, declines NaNs |
+| `fourier_shift_1d_f64`, `fourier_shift_2d_f64` (via `fourier_shift_row_f64`) | `ndimage.fourier_shift` | `default=True`, auto-gated to `ndim == 2` (1D 65536: 0.40x skipped; 2D 64x64: 5.62x, 2D 512x512: 7.89x). C-contiguous `complex128`, `n < 0`. 2D processes one row at a time via `fourier_shift_row_f64` to keep scratch L1-resident and avoid full-array copies |
+| `fourier_gaussian_1d_f64`, `fourier_gaussian_2d_f64` (via `scale_complex_real_f64`) | `ndimage.fourier_gaussian` | `default=True`, auto-gated to `ndim == 2` (1D 65536: 0.83x skipped; 2D 64x64: 1.97x, 2D 512x512: 2.39x). C-contiguous `complex128`, `n != 0`, `axis == ndim - 1` when `n > 0`. Row-wise via `scale_complex_real_f64` |
+| `fourier_uniform_1d_f64`, `fourier_uniform_2d_f64` (via `scale_complex_real_f64`) | `ndimage.fourier_uniform` | `default=True`, auto-gated to `ndim == 2` (1D 65536: 0.91x skipped; 2D 64x64: 1.99x, 2D 512x512: 2.38x). Same guards as `fourier_gaussian` |
+| `fourier_ellipsoid_2d_f64` (via `scale_complex_real_f64`) | `ndimage.fourier_ellipsoid` | `default=True` (2D 64x64: 1.94x, 2D 512x512: 2.01x). C-contiguous `complex128`, `rows > 1 && cols > 1` (declines length-1 axes where `ni_fourier.c` sets `params[hh][0] = 1.0`), `n != 0`, `axis == 1` when `n > 0` |
+| `generic_filter1d_f64`, `generic_filter2d_f64`, `generic_laplace_2d_f64`, `generic_gradient_magnitude_2d_f64` | — | Left in SciPy: accept arbitrary Python callables or `scipy.LowLevelCallable` pointers with `extra_arguments`/`extra_keywords`, arbitrary N-D shapes, and per-element/per-line Python invocation semantics. Crossing Python-to-Rust-to-Python per pixel adds FFI overhead without accelerating the user callback |
+| `VecFilterMode`, `vectorized_filter_1d_f64`, `vectorized_filter_2d_f64` | — | Left in SciPy: `scipy.ndimage.vectorized_filter` evaluates a vectorized Python callable over zero-copy `numpy.lib.stride_tricks.sliding_window_view` chunks with `batch_memory` control and array-API dispatch (NumPy/CuPy). Calling a Python callback element-by-element from Rust would lose vectorization and break multi-output/dtype/NaN semantics |

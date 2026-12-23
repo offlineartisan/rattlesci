@@ -18,7 +18,7 @@ from scipy._lib._array_api import (
 
 from . import _fitpack_py
 from ._polyint import _Interpolator1D
-from . import _ppoly
+from . import _rattle_interp1d as _ppoly
 from ._interpnd import _ndim_coords_from_arrays
 from ._bsplines import make_interp_spline, BSpline
 

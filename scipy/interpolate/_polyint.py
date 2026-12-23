@@ -7,6 +7,7 @@ from scipy.special import factorial
 from scipy._lib._util import (_asarray_validated, float_factorial, check_random_state,
                               _transition_to_rng)
 from scipy._lib._array_api import xp_capabilities
+from ._rattle_interp1d import barycentric_eval as _rattle_barycentric_eval
 
 
 __all__ = ["KroghInterpolator", "krogh_interpolate",
@@ -868,6 +869,9 @@ class BarycentricInterpolator(_Interpolator1DWithDerivatives):
         if x.size == 0:
             p = np.zeros((0, self.r), dtype=self.dtype)
         else:
+            p = _rattle_barycentric_eval(self.xi, self.yi, self.wi, x)
+            if p is not None:
+                return p
             c = x[..., np.newaxis] - self.xi
             z = c == 0
             c[z] = 1

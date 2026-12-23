@@ -65,6 +65,7 @@ python_sources = [
   '_morphology.py',
   '_ni_docstrings.py',
   '_ni_support.py',
+  '_rattle_ndfilters.py',
   'filters.py',
   'fourier.py',
   'interpolation.py',

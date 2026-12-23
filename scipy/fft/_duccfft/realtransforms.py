@@ -1,5 +1,5 @@
 import numpy as np
-from . import pyduccfft as pfft
+from .. import _rattle_fft as pfft
 from .helper import (_asfarray, _init_nd_shape_and_axes, _datacopied,
                      _fix_shape, _fix_shape_1d, _normalization, _workers)
 import functools
