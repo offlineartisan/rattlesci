@@ -18,7 +18,13 @@ run() { local env="$1"; shift; "$pixi" run --locked -e "$env" "$@"; }
 site() { find "$root/build-install" -name site-packages -type d | head -1; }
 cmd="${1:?see the header of this script}"; shift
 case "$cmd" in
-  setup) git submodule update --init --depth 1 ;;
+  setup) git submodule update --init --depth 1
+         # Worktrees share the main checkout's environments, so ccache sees one compiler.
+         main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+         if [ ! -e .pixi ] && [ -d "$main/.pixi" ]; then
+           ln -s "$main/.pixi" .pixi
+           grep -qx .pixi "$main/.git/info/exclude" || echo .pixi >> "$main/.git/info/exclude"
+         fi ;;
   build) run build build ;;
   test) cd build-install; PYTHONPATH="$(site)" PYTHONSAFEPATH=1 "$pixi" run --locked \
           --manifest-path "$root/pixi.toml" -e test python -m pytest -c "$root/pytest.ini" \
