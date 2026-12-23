@@ -2,7 +2,7 @@
 # Development entry point for the rattle-signal integration. Run from anywhere in a checkout.
 #
 #   tools/rattle/dev setup              fetch submodules (needed once per worktree)
-#   tools/rattle/dev build              build into build-install/
+#   tools/rattle/dev build [args...]    build into build-install/ (extra args go to spin build)
 #   tools/rattle/dev test <args>        pytest inside build-install; args are pytest args,
 #                                       e.g. --pyargs scipy._rattle scipy.ndimage -n 4
 #   tools/rattle/dev python <args>      python with the built SciPy importable
@@ -11,23 +11,18 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 pixi="${PIXI:-$(mise which pixi --tool pixi@0.87.0 2>/dev/null || command -v pixi)}"
 # Lets worktrees share compiler results despite their different paths.
 export CCACHE_BASEDIR="$root" CCACHE_NOHASHDIR=1
-run() { local env="$1"; shift; "$pixi" run --locked -e "$env" "$@"; }
+run() { local env="$1"; shift; "$pixi" run --locked --manifest-path "$main/pixi.toml" -e "$env" "$@"; }
 site() { find "$root/build-install" -name site-packages -type d | head -1; }
 cmd="${1:?see the header of this script}"; shift
 case "$cmd" in
-  setup) git submodule update --init --depth 1
-         # Worktrees share the main checkout's environments, so ccache sees one compiler.
-         main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
-         if [ ! -e .pixi ] && [ -d "$main/.pixi" ]; then
-           ln -s "$main/.pixi" .pixi
-           grep -qx .pixi "$main/.git/info/exclude" || echo .pixi >> "$main/.git/info/exclude"
-         fi ;;
-  build) run build build ;;
+  setup) git submodule update --init --depth 1 ;;
+  build) run build bash -c 'CC="ccache $CC" CXX="ccache $CXX" FC="ccache $FC" exec spin build --setup-args=-Dblas=blas --setup-args=-Dlapack=lapack --setup-args=-Duse-g77-abi=true "$@"' _ "$@" ;;
   test) cd build-install; PYTHONPATH="$(site)" PYTHONSAFEPATH=1 "$pixi" run --locked \
-          --manifest-path "$root/pixi.toml" -e test python -m pytest -c "$root/pytest.ini" \
+          --manifest-path "$main/pixi.toml" -e test python -m pytest -c "$root/pytest.ini" \
           --rootdir "$(site)" "$@" ;;
   python) PYTHONPATH="$(site)" PYTHONSAFEPATH=1 run test python "$@" ;;
   bench) PYTHONPATH="$(site):$root/tools/rattle" OMP_NUM_THREADS=1 run test \
