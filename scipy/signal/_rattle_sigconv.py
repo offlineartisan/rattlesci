@@ -4,7 +4,7 @@ import warnings
 
 import numpy as np
 
-from scipy._rattle import AVAILABLE, Route, get_mode
+from scipy._rattle import AVAILABLE, Route, all_finite, get_mode
 from .windows import get_window as _get_window
 
 if AVAILABLE:
@@ -216,6 +216,8 @@ def _try_convolve_1d(in1, in2, mode, method, is_convolve):
         n_long = max(in1.shape[0], in2.shape[0])
         if n_short * 32 < n_long:
             return None
+        if not is_convolve and (n_short < 15 or n_long < 128):
+            return None
     mode_id = _MODE_MAP[mode]
     method_id = _METHOD_MAP[method]
     out_len = _conv1d_out_len(in1.shape[0], in2.shape[0], mode_id)
@@ -315,6 +317,9 @@ def _try_detrend(data, axis, dtype_name, bp, overwrite_data):
             return None
         dt_mode = 0
     elif dtype_name in ("linear", "l"):
+        # SciPy raises ValueError for these.
+        if not all_finite(data):
+            return None
         dt_mode = 1
     else:
         return None
@@ -334,6 +339,8 @@ def _try_hilbert(x, N, axis):
     if x.ndim == 0 or x.size == 0:
         return None
     if not _is_strict_int(axis) or axis < -x.ndim or axis >= x.ndim:
+        return None
+    if not all_finite(x):
         return None
     ax = axis + x.ndim if axis < 0 else axis
     out = np.empty(x.shape, dtype=np.complex128, order="C")

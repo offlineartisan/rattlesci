@@ -126,15 +126,18 @@ pub use lti::{
 };
 pub use ndimage::{
     NdMode, convolve1d_f64, correlate1d_f64, fourier_shift_1d_f64, fourier_shift_2d_f64,
-    gaussian_filter1d_f64, gaussian_filter2d_f64, gaussian_kernel1d, laplace_2d_f64,
-    map_coordinates_2d_f64, prewitt_2d_f64, sobel_2d_f64, spline_filter1d_f64, spline_filter2d_f64,
-    uniform_filter1d_f64, uniform_filter2d_f64,
+    gaussian_filter1d_f64, gaussian_filter2d_f64, gaussian_filter2d_f64_into, gaussian_kernel1d,
+    laplace_2d_f64, laplace_2d_f64_into, map_coordinates_2d_f64, prewitt_2d_f64,
+    prewitt_2d_f64_into, sobel_2d_f64, sobel_2d_f64_into, spline_filter1d_f64, spline_filter2d_f64,
+    uniform_filter1d_f64, uniform_filter2d_f64, uniform_filter2d_f64_into,
 };
 pub use ndimage_ext::{
-    binary_dilation_2d, binary_erosion_2d, distance_transform_edt_2d, gaussian_filter3d_f64,
-    label_2d, map_coordinates_3d_f64, maximum_filter1d_f64, maximum_filter2d_f64,
-    median_filter1d_f64, median_filter2d_f64, minimum_filter1d_f64, minimum_filter2d_f64,
-    percentile_filter1d_f64, shift_2d_f64, spline_filter3d_f64, uniform_filter3d_f64, zoom_2d_f64,
+    binary_dilation_2d, binary_erosion_2d, distance_transform_edt_2d,
+    distance_transform_edt_2d_into, gaussian_filter3d_f64, label_2d, map_coordinates_3d_f64,
+    maximum_filter1d_f64, maximum_filter2d_f64, maximum_filter2d_f64_into, median_filter1d_f64,
+    median_filter2d_f64, median_filter2d_f64_into, minimum_filter1d_f64, minimum_filter2d_f64,
+    minimum_filter2d_f64_into, percentile_filter1d_f64, shift_2d_f64, spline_filter3d_f64,
+    uniform_filter3d_f64, zoom_2d_f64,
 };
 pub use ndimage_more::{
     BoundingBox2d, DistMetric, ExtremaResult, Structure2d, affine_transform_2d_f64,
@@ -144,7 +147,8 @@ pub use ndimage_more::{
     distance_transform_cdt_2d, extrema_labels_f64, find_objects_2d, fourier_ellipsoid_2d_f64,
     fourier_gaussian_1d_f64, fourier_gaussian_2d_f64, fourier_uniform_1d_f64,
     fourier_uniform_2d_f64, gaussian_gradient_magnitude_1d_f64, gaussian_gradient_magnitude_2d_f64,
-    gaussian_gradient_magnitude_3d_f64, gaussian_laplace_1d_f64, gaussian_laplace_2d_f64,
+    gaussian_gradient_magnitude_2d_f64_into, gaussian_gradient_magnitude_3d_f64,
+    gaussian_laplace_1d_f64, gaussian_laplace_2d_f64, gaussian_laplace_2d_f64_into,
     gaussian_laplace_3d_f64, generate_binary_structure_2d, generic_filter1d_f64,
     generic_filter2d_f64, generic_gradient_magnitude_2d_f64, generic_laplace_2d_f64,
     geometric_transform_2d_f64, grey_closing_2d_f64, grey_dilation_1d_f64, grey_dilation_2d_f64,

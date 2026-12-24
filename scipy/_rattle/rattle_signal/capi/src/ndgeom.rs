@@ -980,8 +980,12 @@ pub unsafe extern "C" fn rsci_distance_transform_edt_2d(
         if !mask.iter().any(|&v| !v) {
             return DECLINED;
         }
-        let y = rattle_signal::distance_transform_edt_2d(mask, rows, cols);
-        write_out(out, &y);
+        rattle_signal::distance_transform_edt_2d_into(
+            mask,
+            rows,
+            cols,
+            slice_mut(out, rows * cols),
+        );
         OK
     })
 }

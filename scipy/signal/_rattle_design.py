@@ -1,7 +1,7 @@
 """Shims for ``design`` kernels, served by ``rattle-signal`` where covered."""
 import numpy as np
 
-from scipy._rattle import AVAILABLE, Route, get_mode
+from scipy._rattle import AVAILABLE, Route, all_finite, get_mode
 
 if AVAILABLE:
     from scipy._rattle import _c_design
@@ -164,7 +164,7 @@ def try_group_delay(b, a, w_or_n, whole, fs):
 def try_savgol_filter(x, window_length, polyorder, deriv, delta, axis, mode, cval):
     if (not _SAVGOL.on or not isinstance(x, np.ndarray)
             or x.dtype.char != "d" or not x.dtype.isnative or x.ndim == 0
-            or x.size == 0):
+            or x.size == 0 or not all_finite(x)):
         return None
     mode_code = _SAVGOL_MODES.get(mode)
     if mode_code is None:

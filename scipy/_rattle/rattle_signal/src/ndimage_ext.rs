@@ -6,7 +6,9 @@
 //!
 //! Zero external crates, zero `unsafe`, reusing proved Rattle AVX2 1D/row kernels wherever applicable.
 
-use crate::ndimage::{NdMode, gaussian_kernel1d, map_coordinates_2d_f64, spline_filter1d_f64};
+use crate::ndimage::{
+    NdMode, gaussian_kernel1d, map_coordinates_2d_f64, spline_filter1d_f64, strip_rows,
+};
 use crate::rattle_ffi::{
     correlate1d_sym_f64, max_slice_f64, min_slice_f64, spline_anticausal_bank4_f64,
     spline_anticausal_bank4x4_f64, spline_causal_bank4_f64, spline_causal_bank4x4_f64,
@@ -899,8 +901,11 @@ pub fn maximum_filter1d_f64(input: &[f64], size: usize, mode: NdMode) -> Vec<f64
     out
 }
 
-/// Separable 2D van Herk-Gil-Werman min/max filter (row pass + transpose-free row-wise column pass!).
-fn minmax_filter2d_f64(
+/// Separable 2D van Herk-Gil-Werman min/max filter: a row pass, then unit-stride passes over whole rows.
+///
+/// Works through blocks of `size_r` extended rows, and keeps two blocks instead of the whole image.
+#[allow(clippy::too_many_arguments)]
+fn minmax_filter2d_into(
     img: &[f64],
     rows: usize,
     cols: usize,
@@ -908,105 +913,105 @@ fn minmax_filter2d_f64(
     size_c: usize,
     mode: NdMode,
     is_max: bool,
-) -> Vec<f64> {
+    out: &mut [f64],
+) {
     assert_eq!(img.len(), rows * cols);
+    assert_eq!(out.len(), rows * cols);
     if rows == 0 || cols == 0 {
-        return Vec::new();
+        return;
     }
-
-    // Pass 1: horizontal van Herk across every row
-    let mut tmp = vec![0.0_f64; rows * cols];
-    if size_c <= 1 {
-        tmp.copy_from_slice(img);
-    } else {
-        let pl = size_c / 2;
-        let pr = size_c - 1 - pl;
-        let m = cols + size_c - 1;
-        let mut padded = vec![0.0_f64; m];
-        let mut prefix = vec![0.0_f64; m];
-        let mut suffix = vec![0.0_f64; m];
-        for r in 0..rows {
-            pad_1d_into(&img[r * cols..(r + 1) * cols], pl, pr, mode, &mut padded);
-            van_herk_1d_into(
-                &padded,
-                cols,
-                size_c,
-                is_max,
-                &mut prefix,
-                &mut suffix,
-                &mut tmp[r * cols..(r + 1) * cols],
-            );
-        }
-    }
-
-    if size_r <= 1 {
-        return tmp;
-    }
-
-    // Pass 2: transpose-free row-wise van Herk along columns (unit-stride SIMD-friendly!)
-    let pl = size_r / 2;
-    let m_rows = rows + size_r - 1;
-    let cval = match mode {
-        NdMode::Constant(c) => c,
-        _ => 0.0,
-    };
-    let const_row = if matches!(mode, NdMode::Constant(_)) {
-        vec![cval; cols]
-    } else {
-        Vec::new()
-    };
-    let get_row = |pr_idx: usize| -> &[f64] {
-        let orig = (pr_idx as isize) - (pl as isize);
-        match map_index(orig, rows, mode) {
-            Some(r) => &tmp[r * cols..(r + 1) * cols],
-            None => &const_row[..],
-        }
-    };
-
-    let mut prefix = vec![0.0_f64; m_rows * cols];
-    let mut suffix = vec![0.0_f64; m_rows * cols];
-
-    for b_start in (0..m_rows).step_by(size_r) {
-        let b_end = (b_start + size_r).min(m_rows);
-        prefix[b_start * cols..(b_start + 1) * cols].copy_from_slice(get_row(b_start));
-        for r in (b_start + 1)..b_end {
-            let src_r = get_row(r);
-            let (prev_part, cur_part) = prefix.split_at_mut(r * cols);
-            let prev = &prev_part[(r - 1) * cols..r * cols];
-            let cur = &mut cur_part[..cols];
-            if is_max {
-                max_slice_f64(src_r, prev, cur);
-            } else {
-                min_slice_f64(src_r, prev, cur);
-            }
-        }
-        suffix[(b_end - 1) * cols..b_end * cols].copy_from_slice(get_row(b_end - 1));
-        for r in (b_start..b_end - 1).rev() {
-            let src_r = get_row(r);
-            let (cur_part, next_part) = suffix.split_at_mut((r + 1) * cols);
-            let cur = &mut cur_part[r * cols..(r + 1) * cols];
-            let next = &next_part[..cols];
-            if is_max {
-                max_slice_f64(src_r, next, cur);
-            } else {
-                min_slice_f64(src_r, next, cur);
-            }
-        }
-    }
-
-    let off = size_r - 1;
-    let mut out = vec![0.0_f64; rows * cols];
-    for r in 0..rows {
-        let suf = &suffix[r * cols..(r + 1) * cols];
-        let pre = &prefix[(r + off) * cols..(r + off + 1) * cols];
-        let dst = &mut out[r * cols..(r + 1) * cols];
+    let pick = |a: &[f64], b: &[f64], dst: &mut [f64]| {
         if is_max {
-            max_slice_f64(suf, pre, dst);
+            max_slice_f64(a, b, dst);
         } else {
-            min_slice_f64(suf, pre, dst);
+            min_slice_f64(a, b, dst);
+        }
+    };
+
+    let m = if size_c > 1 { cols + size_c - 1 } else { 0 };
+    let mut padded = vec![0.0_f64; m];
+    let mut line_prefix = vec![0.0_f64; m];
+    let mut line_suffix = vec![0.0_f64; m];
+    let mut horizontal = |r: usize, dst: &mut [f64]| {
+        let src = &img[r * cols..(r + 1) * cols];
+        if size_c <= 1 {
+            dst.copy_from_slice(src);
+            return;
+        }
+        let pl = size_c / 2;
+        pad_1d_into(src, pl, size_c - 1 - pl, mode, &mut padded);
+        van_herk_1d_into(
+            &padded,
+            cols,
+            size_c,
+            is_max,
+            &mut line_prefix,
+            &mut line_suffix,
+            dst,
+        );
+    };
+    if size_r <= 1 {
+        for (r, dst) in out.chunks_exact_mut(cols).enumerate() {
+            horizontal(r, dst);
+        }
+        return;
+    }
+
+    let lead = (size_r / 2) as isize;
+    let m_rows = rows + size_r - 1;
+    let mut extended = |i: usize, dst: &mut [f64]| match map_index(i as isize - lead, rows, mode) {
+        Some(r) => horizontal(r, dst),
+        None => dst.fill(match mode {
+            NdMode::Constant(c) => c,
+            _ => 0.0,
+        }),
+    };
+
+    // `block` holds the rows of the current block. `suffix` runs backward from its end, and `prefix`
+    // forward from its start: output row `r` is `suffix[r]` with `prefix[r + size_r - 1]`.
+    let mut block = vec![0.0_f64; size_r * cols];
+    let mut suffix = vec![0.0_f64; size_r * cols];
+    let mut prefix = vec![0.0_f64; cols];
+    let mut scratch = vec![0.0_f64; cols];
+    for (i, row) in block.chunks_exact_mut(cols).enumerate() {
+        extended(i, row);
+        if i == 0 {
+            prefix.copy_from_slice(row);
+        } else {
+            pick(row, &prefix, &mut scratch);
+            std::mem::swap(&mut prefix, &mut scratch);
         }
     }
-    out
+    for (b, dst) in out.chunks_mut(size_r * cols).enumerate() {
+        let last = (size_r - 1) * cols;
+        suffix[last..].copy_from_slice(&block[last..]);
+        for i in (0..size_r - 1).rev() {
+            let (cur, next) = suffix.split_at_mut((i + 1) * cols);
+            let row = &block[i * cols..(i + 1) * cols];
+            pick(row, &next[..cols], &mut cur[i * cols..]);
+        }
+        let next_start = (b + 1) * size_r;
+        for (i, dst) in dst.chunks_exact_mut(cols).enumerate() {
+            if i > 0 {
+                let row = &mut block[(i - 1) * cols..i * cols];
+                extended(next_start + i - 1, row);
+                if i == 1 {
+                    prefix.copy_from_slice(row);
+                } else {
+                    pick(row, &prefix, &mut scratch);
+                    std::mem::swap(&mut prefix, &mut scratch);
+                }
+            }
+            pick(&suffix[i * cols..(i + 1) * cols], &prefix, dst);
+        }
+        // The next block's last row completes its prefix.
+        if next_start + size_r <= m_rows {
+            let row = &mut block[last..];
+            extended(next_start + size_r - 1, row);
+            pick(row, &prefix, &mut scratch);
+            std::mem::swap(&mut prefix, &mut scratch);
+        }
+    }
 }
 
 /// 2D minimum filter (`scipy.ndimage.minimum_filter`), O(H·W) independent of window size.
@@ -1018,7 +1023,22 @@ pub fn minimum_filter2d_f64(
     size_c: usize,
     mode: NdMode,
 ) -> Vec<f64> {
-    minmax_filter2d_f64(img, rows, cols, size_r, size_c, mode, false)
+    let mut out = vec![0.0_f64; img.len()];
+    minimum_filter2d_f64_into(img, rows, cols, size_r, size_c, mode, &mut out);
+    out
+}
+
+/// [`minimum_filter2d_f64`] into a caller-provided image.
+pub fn minimum_filter2d_f64_into(
+    img: &[f64],
+    rows: usize,
+    cols: usize,
+    size_r: usize,
+    size_c: usize,
+    mode: NdMode,
+    out: &mut [f64],
+) {
+    minmax_filter2d_into(img, rows, cols, size_r, size_c, mode, false, out);
 }
 
 /// 2D maximum filter (`scipy.ndimage.maximum_filter`), O(H·W) independent of window size.
@@ -1030,7 +1050,22 @@ pub fn maximum_filter2d_f64(
     size_c: usize,
     mode: NdMode,
 ) -> Vec<f64> {
-    minmax_filter2d_f64(img, rows, cols, size_r, size_c, mode, true)
+    let mut out = vec![0.0_f64; img.len()];
+    maximum_filter2d_f64_into(img, rows, cols, size_r, size_c, mode, &mut out);
+    out
+}
+
+/// [`maximum_filter2d_f64`] into a caller-provided image.
+pub fn maximum_filter2d_f64_into(
+    img: &[f64],
+    rows: usize,
+    cols: usize,
+    size_r: usize,
+    size_c: usize,
+    mode: NdMode,
+    out: &mut [f64],
+) {
+    minmax_filter2d_into(img, rows, cols, size_r, size_c, mode, true, out);
 }
 
 // ============================================================================
@@ -1101,78 +1136,87 @@ pub fn median_filter2d_f64(
     size_c: usize,
     mode: NdMode,
 ) -> Vec<f64> {
+    let mut out = vec![0.0_f64; img.len()];
+    median_filter2d_f64_into(img, rows, cols, size_r, size_c, mode, &mut out);
+    out
+}
+
+/// [`median_filter2d_f64`] into a caller-provided image.
+pub fn median_filter2d_f64_into(
+    img: &[f64],
+    rows: usize,
+    cols: usize,
+    size_r: usize,
+    size_c: usize,
+    mode: NdMode,
+    out: &mut [f64],
+) {
     assert_eq!(img.len(), rows * cols);
+    assert_eq!(out.len(), rows * cols);
     if rows == 0 || cols == 0 || (size_r <= 1 && size_c <= 1) {
-        return img.to_vec();
+        out.copy_from_slice(img);
+        return;
     }
     let k = size_r * size_c;
     let rank = k / 2;
-    let pr_l = size_r / 2;
-    let pr_r = size_r - 1 - pr_l;
-    let pc_l = size_c / 2;
-    let pc_r = size_c - 1 - pc_l;
-
-    // Pad into a contiguous `(rows + size_r - 1) × (cols + size_c - 1)` buffer once so the
-    // inner loop has zero boundary checks!
-    let ph = rows + pr_l + pr_r;
-    let pw = cols + pc_l + pc_r;
+    let lead_r = size_r / 2;
+    let lead_c = size_c / 2;
+    let pw = cols + size_c - 1;
     let cval = match mode {
         NdMode::Constant(c) => c,
         _ => 0.0,
     };
-    let mut padded = vec![cval; ph * pw];
-    for r in 0..ph {
-        let orig_r = (r as isize) - (pr_l as isize);
-        if let Some(sr) = map_index(orig_r, rows, mode) {
-            pad_1d_into(
-                &img[sr * cols..(sr + 1) * cols],
-                pc_l,
-                pc_r,
-                mode,
-                &mut padded[r * pw..(r + 1) * pw],
-            );
-        }
-    }
 
-    let mut out = vec![0.0_f64; rows * cols];
-    // Fast stack-allocated path for common 3×3 and 5×5 kernels
-    if size_r == 5 && size_c == 5 {
-        let mut win = [0.0_f64; 25];
-        for r in 0..rows {
-            let r0 = &padded[r * pw..];
-            let r1 = &padded[(r + 1) * pw..];
-            let r2 = &padded[(r + 2) * pw..];
-            let r3 = &padded[(r + 3) * pw..];
-            let r4 = &padded[(r + 4) * pw..];
-            let out_row = &mut out[r * cols..(r + 1) * cols];
-            for c in 0..cols {
-                win[0..5].copy_from_slice(&r0[c..c + 5]);
-                win[5..10].copy_from_slice(&r1[c..c + 5]);
-                win[10..15].copy_from_slice(&r2[c..c + 5]);
-                win[15..20].copy_from_slice(&r3[c..c + 5]);
-                win[20..25].copy_from_slice(&r4[c..c + 5]);
-                let (_, med, _) = win.select_nth_unstable_by(12, |a, b| a.total_cmp(b));
-                out_row[c] = *med;
-            }
-        }
-        return out;
-    }
-
+    // A strip of the image extended on all sides, so that the window loops have no boundary checks.
+    let step = strip_rows(cols).min(rows);
+    let mut padded = vec![0.0_f64; (step + size_r - 1) * pw];
     let mut win = vec![0.0_f64; k];
-    for r in 0..rows {
-        let out_row = &mut out[r * cols..(r + 1) * cols];
-        for c in 0..cols {
-            let mut idx = 0;
-            for dr in 0..size_r {
-                let row = &padded[(r + dr) * pw..];
-                win[idx..idx + size_c].copy_from_slice(&row[c..c + size_c]);
-                idx += size_c;
+    for (s, out) in out.chunks_mut(step * cols).enumerate() {
+        let n = out.len() / cols;
+        for (r, line) in padded.chunks_exact_mut(pw).enumerate().take(n + size_r - 1) {
+            match map_index((s * step + r) as isize - lead_r as isize, rows, mode) {
+                Some(sr) => pad_1d_into(
+                    &img[sr * cols..(sr + 1) * cols],
+                    lead_c,
+                    size_c - 1 - lead_c,
+                    mode,
+                    line,
+                ),
+                None => line.fill(cval),
             }
-            let (_, med, _) = win.select_nth_unstable_by(rank, |a, b| a.total_cmp(b));
-            out_row[c] = *med;
+        }
+        // Fixed-size path for the common 5×5 window.
+        if size_r == 5 && size_c == 5 {
+            let mut win = [0.0_f64; 25];
+            for (r, out_row) in out.chunks_exact_mut(cols).enumerate() {
+                let r0 = &padded[r * pw..];
+                let r1 = &padded[(r + 1) * pw..];
+                let r2 = &padded[(r + 2) * pw..];
+                let r3 = &padded[(r + 3) * pw..];
+                let r4 = &padded[(r + 4) * pw..];
+                for (c, o) in out_row.iter_mut().enumerate() {
+                    win[0..5].copy_from_slice(&r0[c..c + 5]);
+                    win[5..10].copy_from_slice(&r1[c..c + 5]);
+                    win[10..15].copy_from_slice(&r2[c..c + 5]);
+                    win[15..20].copy_from_slice(&r3[c..c + 5]);
+                    win[20..25].copy_from_slice(&r4[c..c + 5]);
+                    let (_, med, _) = win.select_nth_unstable_by(12, |a, b| a.total_cmp(b));
+                    *o = *med;
+                }
+            }
+            continue;
+        }
+        for (r, out_row) in out.chunks_exact_mut(cols).enumerate() {
+            for (c, o) in out_row.iter_mut().enumerate() {
+                for (dr, w) in win.chunks_exact_mut(size_c).enumerate() {
+                    let start = (r + dr) * pw + c;
+                    w.copy_from_slice(&padded[start..start + size_c]);
+                }
+                let (_, med, _) = win.select_nth_unstable_by(rank, |a, b| a.total_cmp(b));
+                *o = *med;
+            }
         }
     }
-    out
 }
 
 // ============================================================================
@@ -1449,14 +1493,21 @@ pub fn label_2d(mask: &[bool], rows: usize, cols: usize, full_8conn: bool) -> (V
 /// Exact O(H·W) 2D Euclidean Distance Transform (`scipy.ndimage.distance_transform_edt`)
 /// using the Felzenszwalb-Huttenlocher separable lower-envelope parabola algorithm.
 pub fn distance_transform_edt_2d(mask: &[bool], rows: usize, cols: usize) -> Vec<f64> {
+    let mut out = vec![0.0_f64; mask.len()];
+    distance_transform_edt_2d_into(mask, rows, cols, &mut out);
+    out
+}
+
+/// [`distance_transform_edt_2d`] into a caller-provided image.
+pub fn distance_transform_edt_2d_into(mask: &[bool], rows: usize, cols: usize, g: &mut [f64]) {
     assert_eq!(mask.len(), rows * cols);
+    assert_eq!(g.len(), rows * cols);
     if rows == 0 || cols == 0 {
-        return Vec::new();
+        return;
     }
     let inf = ((rows * rows + cols * cols) as f64) + 1.0;
 
     // Pass 1: exact squared vertical distance to nearest `false` pixel (row-major!).
-    let mut g = vec![inf; rows * cols];
     // Top-down scan
     for c in 0..cols {
         g[c] = if mask[c] { inf } else { 0.0 };
@@ -1482,20 +1533,19 @@ pub fn distance_transform_edt_2d(mask: &[bool], rows: usize, cols: usize) -> Vec
             }
         }
     }
-    for v in &mut g {
+    for v in g.iter_mut() {
         if *v < inf {
             *v *= *v;
         }
     }
 
     // Pass 2: exact 1D parabolic lower envelope along every row (Felzenszwalb-Huttenlocher).
-    let mut out = vec![0.0_f64; rows * cols];
+    let mut f = vec![0.0_f64; cols];
     let mut v = vec![0usize; cols];
     let mut z = vec![0.0_f64; cols + 1];
 
-    for r in 0..rows {
-        let f = &g[r * cols..(r + 1) * cols];
-        let dst = &mut out[r * cols..(r + 1) * cols];
+    for dst in g.chunks_exact_mut(cols) {
+        f.copy_from_slice(dst);
         let mut k = 0usize;
         v[0] = 0;
         z[0] = f64::NEG_INFINITY;
@@ -1552,5 +1602,4 @@ pub fn distance_transform_edt_2d(mask: &[bool], rows: usize, cols: usize) -> Vec
             *d = (d_col * d_col + f[vk]).sqrt();
         }
     }
-    out
 }

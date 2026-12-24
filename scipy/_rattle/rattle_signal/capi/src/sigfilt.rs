@@ -7,6 +7,7 @@ use rattle_signal::PadType;
 
 use crate::abi::{DECLINED, OK, guard, slice, slice_mut};
 use crate::nd::{Strided, map_lines};
+use crate::sigconv::filtfilt_bank;
 
 /// Channels filtered per call: the width of the crate's widest interleaved bank.
 const BANK: usize = 8;
@@ -15,13 +16,17 @@ const BANK: usize = 8;
 /// long line is never copied whole: that costs more in cache misses and page faults than it saves.
 const TILE: usize = 2048;
 
+/// Samples per kernel call in `sosfilt_in_place`, over all channels.
+const SOS_TILE: usize = 8192;
+
 type Sosfilt<T> = fn(&[[T; 6]], &[T], &mut [T], &mut [T], usize, usize);
 type Lfilter<T> = fn(&[T], &[T], &[T], &mut [T], &mut [T], usize, usize);
 type Upfirdn<T> = fn(&[T], &[T], usize, usize, usize, usize) -> Vec<T>;
 
-/// The crate filters out of place and SciPy in place. Copying one bank at a time through a reused
-/// buffer keeps the copy in cache; copying all of `x` first costs more than the filter saves.
-unsafe fn sosfilt_in_place<T: Copy>(
+/// The crate filters out of place and SciPy in place, so the samples go through two small buffers.
+/// The state carries over between tiles. A copy the length of the signal would be fresh pages on
+/// every call, and those cost more than the filter saves.
+unsafe fn sosfilt_in_place<T: Copy + Default>(
     kernel: Sosfilt<T>,
     sos: *const T,
     n_sections: usize,
@@ -37,14 +42,26 @@ unsafe fn sosfilt_in_place<T: Copy>(
             slice_mut(zi, n_signals * n_sections * 2),
         )
     };
-    let mut input = Vec::with_capacity(BANK.min(n_signals) * n_samples);
+    let samples = SOS_TILE.min(n_samples * BANK.min(n_signals));
+    let mut input = vec![T::default(); samples];
+    let mut output = vec![T::default(); samples];
     for (x, zi) in x
         .chunks_mut(BANK * n_samples)
         .zip(zi.chunks_mut(BANK * n_sections * 2))
     {
-        input.clear();
-        input.extend_from_slice(x);
-        kernel(sos, &input, x, zi, x.len() / n_samples, n_samples);
+        let sigs = x.len() / n_samples;
+        let tile = (SOS_TILE / sigs).min(n_samples);
+        for start in (0..n_samples).step_by(tile) {
+            let len = tile.min(n_samples - start);
+            let (input, output) = (&mut input[..sigs * len], &mut output[..sigs * len]);
+            for (x, tile) in x.chunks_exact(n_samples).zip(input.chunks_exact_mut(len)) {
+                tile.copy_from_slice(&x[start..start + len]);
+            }
+            kernel(sos, input, output, zi, sigs, len);
+            for (x, tile) in x.chunks_exact_mut(n_samples).zip(output.chunks_exact(len)) {
+                x[start..start + len].copy_from_slice(tile);
+            }
+        }
     }
     OK
 }
@@ -655,7 +672,7 @@ pub unsafe extern "C" fn rsci_sosfiltfilt_f64(
             _ => return DECLINED,
         };
         let sos_s = slice(sos.cast::<[f64; 6]>(), n_sections);
-        let mut zi_unit = Vec::with_capacity(n_sections);
+        let mut zi_unit = Vec::with_capacity(2 * n_sections);
         let mut scale = 1.0_f64;
         for s in sos_s {
             let a0 = s[3];
@@ -680,7 +697,7 @@ pub unsafe extern "C" fn rsci_sosfiltfilt_f64(
             let y_inf = (b0 + b1 + b2) / sum_a;
             let z1 = b2 - y_inf * a2;
             let z0 = z1 + (b1 - y_inf * a1);
-            zi_unit.push([scale * z0, scale * z1]);
+            zi_unit.extend([scale * z0, scale * z1]);
             let raw_sum_b = s[0] + s[1] + s[2];
             scale *= raw_sum_b / raw_sum_a;
         }
@@ -697,80 +714,19 @@ pub unsafe extern "C" fn rsci_sosfiltfilt_f64(
         }
         let x_s = slice(x, n_signals * n_samples);
         let out_s = slice_mut(out, n_signals * n_samples);
-        let ext_len = n_samples + 2 * edge;
-        let max_sigs = BANK.min(n_signals);
-        let mut ext = vec![0.0_f64; max_sigs * ext_len];
-        let mut y_fwd = vec![0.0_f64; max_sigs * ext_len];
-        let mut zi = vec![0.0_f64; max_sigs * n_sections * 2];
-
         for (xc, oc) in x_s
             .chunks(BANK * n_samples)
             .zip(out_s.chunks_mut(BANK * n_samples))
         {
-            let sigs = xc.len() / n_samples;
-            let ext_c = &mut ext[..sigs * ext_len];
-            let y_c = &mut y_fwd[..sigs * ext_len];
-            let zi_c = &mut zi[..sigs * n_sections * 2];
-            for sig in 0..sigs {
-                let src = &xc[sig * n_samples..(sig + 1) * n_samples];
-                let dst = &mut ext_c[sig * ext_len..(sig + 1) * ext_len];
-                let left_end = src[0];
-                let right_end = src[n_samples - 1];
-                match pad {
-                    PadType::Odd => {
-                        for k in 0..edge {
-                            dst[k] = 2.0 * left_end - src[edge - k];
-                        }
-                        dst[edge..edge + n_samples].copy_from_slice(src);
-                        for k in 0..edge {
-                            dst[edge + n_samples + k] = 2.0 * right_end - src[n_samples - 2 - k];
-                        }
-                    }
-                    PadType::Even => {
-                        for k in 0..edge {
-                            dst[k] = src[edge - k];
-                        }
-                        dst[edge..edge + n_samples].copy_from_slice(src);
-                        for k in 0..edge {
-                            dst[edge + n_samples + k] = src[n_samples - 2 - k];
-                        }
-                    }
-                    PadType::Constant => {
-                        dst[..edge].fill(left_end);
-                        dst[edge..edge + n_samples].copy_from_slice(src);
-                        dst[edge + n_samples..edge + n_samples + edge].fill(right_end);
-                    }
-                    PadType::None => {
-                        dst.copy_from_slice(src);
-                    }
-                }
-                let x0 = dst[0];
-                for s in 0..n_sections {
-                    zi_c[(sig * n_sections + s) * 2] = zi_unit[s][0] * x0;
-                    zi_c[(sig * n_sections + s) * 2 + 1] = zi_unit[s][1] * x0;
-                }
-            }
-            rattle_signal::sosfilt_f64(sos_s, ext_c, y_c, zi_c, sigs, ext_len);
-            for sig in 0..sigs {
-                let fwd = &y_c[sig * ext_len..(sig + 1) * ext_len];
-                let rev = &mut ext_c[sig * ext_len..(sig + 1) * ext_len];
-                for k in 0..ext_len {
-                    rev[k] = fwd[ext_len - 1 - k];
-                }
-                let y0 = rev[0];
-                for s in 0..n_sections {
-                    zi_c[(sig * n_sections + s) * 2] = zi_unit[s][0] * y0;
-                    zi_c[(sig * n_sections + s) * 2 + 1] = zi_unit[s][1] * y0;
-                }
-            }
-            rattle_signal::sosfilt_f64(sos_s, ext_c, y_c, zi_c, sigs, ext_len);
-            for sig in 0..sigs {
-                let back = &y_c[sig * ext_len..(sig + 1) * ext_len];
-                let dst = &mut oc[sig * n_samples..(sig + 1) * n_samples];
-                for k in 0..n_samples {
-                    dst[k] = back[ext_len - 1 - (edge + k)];
-                }
-            }
+            filtfilt_bank(
+                |x, y, z, sigs, len| rattle_signal::sosfilt_f64(sos_s, x, y, z, sigs, len),
+                &zi_unit,
+                xc,
+                oc,
+                n_samples,
+                edge,
+                pad,
+            );
         }
         OK
     })

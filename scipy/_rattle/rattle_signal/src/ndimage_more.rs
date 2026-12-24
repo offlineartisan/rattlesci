@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use crate::ndimage::{
-    NdMode, correlate1d_f64, gaussian_kernel1d, map_coordinates_2d_f64, spline_filter2d_f64,
+    NdMode, Separable, correlate1d_f64, gaussian_kernel1d, map_coordinates_2d_f64,
+    separable_sum_2d_into, spline_filter2d_f64, strip_rows,
 };
 use crate::ndimage_ext::{
     distance_transform_edt_2d, maximum_filter2d_f64, median_filter2d_f64, minimum_filter2d_f64,
@@ -260,6 +261,26 @@ pub fn gaussian_laplace_1d_f64(input: &[f64], sigma: f64, mode: NdMode, truncate
     sum_axis_derivatives(input, dims, [0.0, 0.0, sigma], 2..3, params, |v| v)
 }
 
+/// Gaussian weights for the 2D passes that differentiate along each axis in turn: smoothing and
+/// derivative weights per axis. An axis with `sigma <= 1e-15` is skipped, including its derivative.
+fn derivative_weights(sigmas: [f64; 2], order: usize, truncate: f64) -> [[Option<Vec<f64>>; 2]; 2] {
+    sigmas.map(|sigma| {
+        [0, order].map(|order| {
+            (sigma > 1e-15).then(|| {
+                let radius = (truncate * sigma + 0.5) as usize;
+                reversed(&gaussian_kernel1d(sigma, order, radius))
+            })
+        })
+    })
+}
+
+fn derivative_passes(weights: &[[Option<Vec<f64>>; 2]; 2]) -> [Separable<'_>; 2] {
+    [0, 1].map(|axis| Separable {
+        axis0: weights[0][usize::from(axis == 0)].as_deref(),
+        axis1: weights[1][usize::from(axis == 1)].as_deref(),
+    })
+}
+
 /// Laplacian of Gaussian on a 2D image (`scipy.ndimage.gaussian_laplace`).
 pub fn gaussian_laplace_2d_f64(
     input: &[f64],
@@ -270,9 +291,27 @@ pub fn gaussian_laplace_2d_f64(
     mode: NdMode,
     truncate: f64,
 ) -> Vec<f64> {
-    let dims = [1, rows, cols];
-    let params = (2, mode, truncate);
-    sum_axis_derivatives(input, dims, [0.0, sigma_r, sigma_c], 1..3, params, |v| v)
+    let mut out = vec![0.0_f64; input.len()];
+    gaussian_laplace_2d_f64_into(
+        input, rows, cols, sigma_r, sigma_c, mode, truncate, &mut out,
+    );
+    out
+}
+
+/// [`gaussian_laplace_2d_f64`] into a caller-provided image.
+#[allow(clippy::too_many_arguments)]
+pub fn gaussian_laplace_2d_f64_into(
+    input: &[f64],
+    rows: usize,
+    cols: usize,
+    sigma_r: f64,
+    sigma_c: f64,
+    mode: NdMode,
+    truncate: f64,
+    out: &mut [f64],
+) {
+    let weights = derivative_weights([sigma_r, sigma_c], 2, truncate);
+    separable_sum_2d_into(input, rows, cols, &derivative_passes(&weights), mode, out);
 }
 
 /// Laplacian of Gaussian on a `[d, h, w]` volume (`scipy.ndimage.gaussian_laplace`).
@@ -310,8 +349,45 @@ pub fn gaussian_gradient_magnitude_2d_f64(
     mode: NdMode,
     truncate: f64,
 ) -> Vec<f64> {
-    let dims = [1, rows, cols];
-    gaussian_gradient_magnitude(input, dims, [0.0, sigma_r, sigma_c], 1..3, mode, truncate)
+    let mut out = vec![0.0_f64; input.len()];
+    gaussian_gradient_magnitude_2d_f64_into(
+        input, rows, cols, sigma_r, sigma_c, mode, truncate, &mut out,
+    );
+    out
+}
+
+/// [`gaussian_gradient_magnitude_2d_f64`] into a caller-provided image.
+#[allow(clippy::too_many_arguments)]
+pub fn gaussian_gradient_magnitude_2d_f64_into(
+    input: &[f64],
+    rows: usize,
+    cols: usize,
+    sigma_r: f64,
+    sigma_c: f64,
+    mode: NdMode,
+    truncate: f64,
+    out: &mut [f64],
+) {
+    assert_eq!(input.len(), rows * cols);
+    assert_eq!(out.len(), rows * cols);
+    if rows == 0 || cols == 0 {
+        return;
+    }
+    let weights = derivative_weights([sigma_r, sigma_c], 1, truncate);
+    let step = strip_rows(cols).min(rows);
+    let mut mid = vec![0.0_f64; step * cols];
+    let mut deriv = vec![0.0_f64; step * cols];
+    for (k, dst) in out.chunks_mut(step * cols).enumerate() {
+        dst.fill(0.0);
+        let deriv = &mut deriv[..dst.len()];
+        for pass in derivative_passes(&weights) {
+            pass.strip(input, (rows, cols), mode, k * step, &mut mid, deriv);
+            gradmag_sq_accum_f64(deriv, dst);
+        }
+        for v in dst {
+            *v = v.sqrt();
+        }
+    }
 }
 
 /// Gaussian gradient magnitude on a `[d, h, w]` volume

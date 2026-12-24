@@ -3,7 +3,14 @@ cargo = find_program('cargo', native: true, required: get_option('rattle'))
 
 if cargo.found()
   rattle_proved = get_option('rattle-proved')
-  rattle_outputs = ['libscipy_rattle.so']
+  # Cargo's own name for the library, and how an extension finds a library next to it.
+  if host_machine.system() == 'darwin'
+    rattle_outputs = ['libscipy_rattle.dylib']
+    rattle_origin = '@loader_path'
+  else
+    rattle_outputs = ['libscipy_rattle.so']
+    rattle_origin = '$ORIGIN'
+  endif
   if rattle_proved
     # Linked by libscipy_rattle.so and found through its $ORIGIN rpath.
     rattle_outputs += ['librattle_signal_rattle.so']
@@ -49,7 +56,7 @@ if cargo.found()
       dependencies: np_dep,
       link_with: rattle_lib[0],
       link_args: version_link_args,
-      install_rpath: '$ORIGIN',
+      install_rpath: rattle_origin,
       install: true,
       subdir: 'scipy/_rattle'
     )

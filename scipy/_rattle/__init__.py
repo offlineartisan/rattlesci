@@ -18,9 +18,12 @@ comma-separated patterns
 """
 import contextlib
 import fnmatch
+import math
 import os
 
-__all__ = ["AVAILABLE", "Route", "backend", "get_mode", "mode", "routes", "set_mode"]
+import numpy as np
+
+__all__ = ["AVAILABLE", "Route", "all_finite", "backend", "get_mode", "mode", "routes", "set_mode"]
 
 try:
     from . import _c_sigfilt as _probe
@@ -73,6 +76,17 @@ def _wanted(route, mode):
     if mode == "auto":
         return route.default
     return any(fnmatch.fnmatchcase(route.name, p.strip()) for p in mode.split(","))
+
+
+def all_finite(*arrays):
+    """Whether the real arrays have no NaN or infinity.
+
+    For kernels where the reach of a NaN depends on block sizes or on which zero weights get
+    multiplied, so that only SciPy's own kernel gives SciPy's answer. False as well when the sum
+    of finite values overflows, which costs speed only.
+    """
+    with np.errstate(all="ignore"):
+        return all(math.isfinite(a.sum()) for a in arrays)
 
 
 def set_mode(mode):

@@ -4,6 +4,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 COMPILER_WRAPPERS = frozenset({"ccache", "sccache", "distcc", "icecc", "env"})
@@ -124,7 +125,7 @@ def main() -> None:
 
     subprocess.run(command, check=True, env=env)
 
-    name = "libscipy_rattle.so"
+    name = "libscipy_rattle.dylib" if sys.platform == "darwin" else "libscipy_rattle.so"
     install_shared_lib(target_dir / "release" / name, args.out_dir / name)
     if args.proved:
         proved = "librattle_signal_rattle.so"

@@ -5,7 +5,7 @@ use rattle_signal::{
     WindowType,
 };
 
-use crate::abi::{DECLINED, OK, guard, slice, slice_mut};
+use crate::abi::{DECLINED, OK, all_finite, guard, slice, slice_mut};
 use crate::nd::{Strided, map_lines};
 
 /// Channels filtered per call for tiled `filtfilt` passes.
@@ -146,6 +146,9 @@ pub unsafe extern "C" fn rsci_convolve2d_f64(
         }
         let img = slice(in1, h * w);
         let ker = slice(in2, kh * kw);
+        if !all_finite(img) || !all_finite(ker) {
+            return DECLINED;
+        }
         let dst = slice_mut(out, out_h * out_w);
         if convolve != 0 && m == ConvMode::Same && b == ConvBoundary::Fill && fillvalue == 0.0 {
             let y = rattle_signal::convolve2d_same_f64(img, h, w, ker, kh, kw);
@@ -197,6 +200,9 @@ pub unsafe extern "C" fn rsci_convolve2d_f32(
         }
         let img = slice(in1, h * w);
         let ker = slice(in2, kh * kw);
+        if !all_finite(img) || !all_finite(ker) {
+            return DECLINED;
+        }
         let dst = slice_mut(out, out_h * out_w);
         if convolve != 0 && m == ConvMode::Same && b == ConvBoundary::Fill && fillvalue == 0.0 {
             let y = rattle_signal::convolve2d_same_f32(img, h, w, ker, kh, kw);
@@ -247,6 +253,9 @@ pub unsafe extern "C" fn rsci_convolve_1d_f64(
         }
         let a = slice(in1, n1);
         let b = slice(in2, n2);
+        if !all_finite(a) || !all_finite(b) {
+            return DECLINED;
+        }
         let dst = slice_mut(out, out_len);
         let y = rattle_signal::convolve_1d_f64(a, b, m, meth);
         dst.copy_from_slice(&y);
@@ -281,6 +290,9 @@ pub unsafe extern "C" fn rsci_correlate_1d_f64(
         }
         let a = slice(in1, n1);
         let b = slice(in2, n2);
+        if !all_finite(a) || !all_finite(b) {
+            return DECLINED;
+        }
         let dst = slice_mut(out, out_len);
         let y = rattle_signal::correlate_1d_f64(a, b, m, meth);
         dst.copy_from_slice(&y);
@@ -311,6 +323,9 @@ pub unsafe extern "C" fn rsci_fftconvolve_1d_f64(
         }
         let a = slice(in1, n1);
         let b = slice(in2, n2);
+        if !all_finite(a) || !all_finite(b) {
+            return DECLINED;
+        }
         let dst = slice_mut(out, out_len);
         let y = rattle_signal::fftconvolve_1d_f64(a, b, m);
         dst.copy_from_slice(&y);
@@ -356,6 +371,9 @@ pub unsafe extern "C" fn rsci_fftconvolve_2d_f64(
         }
         let a = slice(in1, ah * aw);
         let b = slice(in2, bh * bw);
+        if !all_finite(a) || !all_finite(b) {
+            return DECLINED;
+        }
         let dst = slice_mut(out, out_h * out_w);
         let (y, rh, rw) = rattle_signal::fftconvolve_2d_f64(a, ah, aw, b, bh, bw, m);
         debug_assert_eq!((rh, rw), (out_h, out_w));
@@ -387,6 +405,9 @@ pub unsafe extern "C" fn rsci_oaconvolve_1d_f64(
         }
         let a = slice(in1, n1);
         let b = slice(in2, n2);
+        if !all_finite(a) || !all_finite(b) {
+            return DECLINED;
+        }
         let dst = slice_mut(out, out_len);
         let y = rattle_signal::oaconvolve_1d_f64(a, b, m);
         dst.copy_from_slice(&y);
@@ -692,10 +713,12 @@ const FILTFILT_TILE: usize = 4096;
 
 /// `filtfilt` for a few C-contiguous channels. Both passes run in tiles, and the forward pass's
 /// output is kept in `out`, so nothing the length of the signal is allocated.
+///
+/// `filter(x, y, z, channels, samples)` is the causal filter. It updates the state `z`, which has
+/// `zi_unit.len()` values per channel. `zi_unit` is the steady state for a step of height 1.
 #[allow(clippy::too_many_arguments)]
-fn filtfilt_bank(
-    b: &[f64],
-    a: &[f64],
+pub(crate) fn filtfilt_bank(
+    filter: impl Fn(&[f64], &mut [f64], &mut [f64], usize, usize),
     zi_unit: &[f64],
     x: &[f64],
     out: &mut [f64],
@@ -754,7 +777,7 @@ fn filtfilt_bank(
             extended(src, start, dst);
         }
         let (inp, res) = (&buf_in[..sigs * len], &mut buf_out[..sigs * len]);
-        rattle_signal::lfilter_f64(b, a, inp, res, &mut z, sigs, len);
+        filter(inp, res, &mut z, sigs, len);
         for (sig, res) in res.chunks_exact(len).enumerate() {
             let ends = &mut ends[sig * 2 * edge..(sig + 1) * 2 * edge];
             let out = &mut out[sig * n_samples..(sig + 1) * n_samples];
@@ -813,7 +836,7 @@ fn filtfilt_bank(
             }
         }
         let (inp, res) = (&buf_in[..sigs * len], &mut buf_out[..sigs * len]);
-        rattle_signal::lfilter_f64(b, a, inp, res, &mut z, sigs, len);
+        filter(inp, res, &mut z, sigs, len);
         if lo < hi {
             for (sig, res) in res.chunks_exact(len).enumerate() {
                 let out = &mut out[sig * n_samples..(sig + 1) * n_samples];
@@ -887,7 +910,15 @@ pub unsafe extern "C" fn rsci_filtfilt_f64(
             .chunks(BANK * n_samples)
             .zip(out_s.chunks_mut(BANK * n_samples))
         {
-            filtfilt_bank(b_s, a_s, zi_u, xc, oc, n_samples, edge, pad);
+            filtfilt_bank(
+                |x, y, z, sigs, len| rattle_signal::lfilter_f64(b_s, a_s, x, y, z, sigs, len),
+                zi_u,
+                xc,
+                oc,
+                n_samples,
+                edge,
+                pad,
+            );
         }
         OK
     })

@@ -6,7 +6,7 @@ measurements), or False/None when it declined without modifying any output.
 """
 import numpy as np
 
-from scipy._rattle import AVAILABLE, Route, get_mode
+from scipy._rattle import AVAILABLE, Route, all_finite, get_mode
 
 if AVAILABLE:
     from scipy._rattle import _c_ndgeom
@@ -168,8 +168,8 @@ def _try_map_coordinates(inp, coords, out, order, mode, cval, prefilter):
             or not (0 <= order <= 5) or not _is_f64_contig(inp)
             or not _is_f64_contig(out) or not out.flags.writeable):
         return False
-    if get_mode() == "auto" and order <= 1 and out.size < 65536:
-        return False
+    if get_mode() == "auto" and order < 2:
+        return False  # SciPy is up to 4x as fast
     code = _mode_code_interp(mode)
     if code is None:
         return False
@@ -178,7 +178,7 @@ def _try_map_coordinates(inp, coords, out, order, mode, cval, prefilter):
             or not coords.flags.c_contiguous):
         return False
     n_pts = out.size
-    if n_pts == 0:
+    if n_pts == 0 or not all_finite(inp, coords):
         return False
     out_flat = out.reshape(-1)
     if ndim == 2:
@@ -200,8 +200,10 @@ def _try_shift(inp, shifts, out, order, mode, cval, prefilter):
     if (not _SHIFT.on or not prefilter or inp.ndim != 2
             or not (0 <= order <= 5) or not _is_f64_contig_pair(inp, out)):
         return False
+    if get_mode() == "auto" and order < 2:
+        return False  # SciPy is up to 4x as fast
     code = _mode_code_interp(mode)
-    if code is None:
+    if code is None or not all_finite(inp):
         return False
     if _c_ndgeom.shift_2d_f64(inp, out, float(shifts[0]), float(shifts[1]),
                               int(order), code, float(cval)):
@@ -216,8 +218,10 @@ def _try_zoom(inp, zooms, out, order, mode, cval, prefilter, grid_mode):
             or not _is_f64_contig(out) or not out.flags.writeable
             or out.ndim != 2):
         return False
+    if get_mode() == "auto" and order < 3:
+        return False  # SciPy is up to 4x as fast
     code = _mode_code_interp(mode)
-    if code is None:
+    if code is None or not all_finite(inp):
         return False
     if _c_ndgeom.zoom_2d_f64(inp, out, float(zooms[0]), float(zooms[1]),
                              int(order), code, float(cval)):
@@ -233,8 +237,10 @@ def _try_affine_transform(inp, matrix, offset, out, order, mode, cval, prefilter
         return False
     if matrix.ndim != 2 or matrix.shape != (2, 2) or offset.shape != (2,):
         return False
+    if get_mode() == "auto" and order < 2:
+        return False  # SciPy is up to 4x as fast
     code = _mode_code_interp(mode)
-    if code is None:
+    if code is None or not all_finite(inp):
         return False
     if _c_ndgeom.affine_transform_2d_f64(
             inp, out,
@@ -253,8 +259,10 @@ def _try_rotate(inp, angle, axes, reshape, out, order, mode, cval, prefilter):
             or not _is_f64_contig(inp) or not _is_f64_contig(out)
             or not out.flags.writeable):
         return False
+    if get_mode() == "auto" and order < 2:
+        return False  # SciPy is up to 4x as fast
     code = _mode_code_interp(mode)
-    if code is None:
+    if code is None or not all_finite(inp):
         return False
     if _c_ndgeom.rotate_2d_f64(
             inp, out, float(angle), 1 if reshape else 0,

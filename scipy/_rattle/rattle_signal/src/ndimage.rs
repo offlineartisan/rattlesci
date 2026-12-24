@@ -13,10 +13,10 @@
 use std::f64::consts::PI;
 
 use crate::rattle_ffi::{
-    cmul_split_f64, correlate1d_antisym_f64, correlate1d_sym_f64, fourier_shift_row_f64,
-    spline_anticausal_bank4_f64, spline_anticausal_bank4x4_f64, spline_anticausal_f64,
-    spline_causal_bank4_f64, spline_causal_bank4x4_f64, spline_causal_f64, sym_pair_mac_f64,
-    uniform_col_step_f64,
+    add_slice_f64, cmul_split_f64, correlate1d_antisym_f64, correlate1d_sym_f64,
+    fourier_shift_row_f64, spline_anticausal_bank4_f64, spline_anticausal_bank4x4_f64,
+    spline_anticausal_f64, spline_causal_bank4_f64, spline_causal_bank4x4_f64, spline_causal_f64,
+    sym_pair_mac_f64, uniform_col_step_f64,
 };
 
 /// Boundary extension mode matching `scipy.ndimage` (`ni_support.c`).
@@ -530,6 +530,11 @@ fn correlate1d_line_with_buf(
             let r = size1;
             let w_half = &weights[..r];
             correlate1d_antisym_f64(buf, w_half, out);
+            // The kernel skips the center weight, which is 0. SciPy multiplies by it, so a center
+            // sample that is NaN or infinite gives NaN.
+            for (o, &x) in out.iter_mut().zip(&buf[r..]) {
+                *o += x * weights[r];
+            }
         }
         Symmetry::General => {
             let last = weights.len() - 1;
@@ -668,6 +673,8 @@ fn extended_row<'a>(
 }
 
 /// Transpose-free 2D axis-0 (column) 1D correlation at unit horizontal stride (`0 ULP` exact).
+/// Computes the output rows from `first_row` that `dst` has room for.
+#[allow(clippy::too_many_arguments)]
 fn correlate1d_cols_transpose_free(
     src: &[f64],
     rows: usize,
@@ -675,6 +682,7 @@ fn correlate1d_cols_transpose_free(
     weights: &[f64],
     mode: NdMode,
     origin: isize,
+    first_row: usize,
     dst: &mut [f64],
 ) {
     if rows == 0 || cols == 0 || weights.is_empty() {
@@ -701,9 +709,8 @@ fn correlate1d_cols_transpose_free(
             let r2 = r * 2;
             let w_center = weights[r];
             let w_half = &weights[..r];
-            for row_i in 0..rows {
-                let base = (row_i as isize) - pad_top;
-                let dst_row = &mut dst[row_i * cols..(row_i + 1) * cols];
+            for (i, dst_row) in dst.chunks_exact_mut(cols).enumerate() {
+                let base = (first_row + i) as isize - pad_top;
                 let center_row = extended_row(src, rows, cols, base + r as isize, mode, &const_row);
                 for (d, &c) in dst_row.iter_mut().zip(center_row.iter()) {
                     *d = c * w_center;
@@ -721,9 +728,8 @@ fn correlate1d_cols_transpose_free(
             let r2 = r * 2;
             let w_center = weights[r];
             let w_half = &weights[..r];
-            for row_i in 0..rows {
-                let base = (row_i as isize) - pad_top;
-                let dst_row = &mut dst[row_i * cols..(row_i + 1) * cols];
+            for (i, dst_row) in dst.chunks_exact_mut(cols).enumerate() {
+                let base = (first_row + i) as isize - pad_top;
                 let center_row = extended_row(src, rows, cols, base + r as isize, mode, &const_row);
                 for (d, &c) in dst_row.iter_mut().zip(center_row.iter()) {
                     *d = c * w_center;
@@ -742,9 +748,8 @@ fn correlate1d_cols_transpose_free(
             let last = weights.len() - 1;
             let w_last = weights[last];
             let w_init = &weights[..last];
-            for row_i in 0..rows {
-                let base = (row_i as isize) - pad_top;
-                let dst_row = &mut dst[row_i * cols..(row_i + 1) * cols];
+            for (i, dst_row) in dst.chunks_exact_mut(cols).enumerate() {
+                let base = (first_row + i) as isize - pad_top;
                 let last_row =
                     extended_row(src, rows, cols, base + last as isize, mode, &const_row);
                 for (d, &v) in dst_row.iter_mut().zip(last_row.iter()) {
@@ -761,6 +766,76 @@ fn correlate1d_cols_transpose_free(
     }
 }
 
+/// Rows per strip in the 2D filters: 128 KiB of `f64`, and a multiple of the 4-row passes.
+///
+/// A strip goes through every pass before the next one starts, so the filters need no temporary the
+/// size of the image. Those are fresh pages on every call, which cost more than the filter itself.
+pub(crate) fn strip_rows(cols: usize) -> usize {
+    (16_384 / cols.max(1)).clamp(4, 64) & !3
+}
+
+/// Weights for each axis of a separable 2D correlation. An axis with `None` is left alone.
+#[derive(Clone, Copy)]
+pub(crate) struct Separable<'a> {
+    pub axis0: Option<&'a [f64]>,
+    pub axis1: Option<&'a [f64]>,
+}
+
+impl Separable<'_> {
+    /// Writes the output rows from `first_row` that `dst` has room for. `mid` must be as long.
+    pub(crate) fn strip(
+        &self,
+        input: &[f64],
+        (rows, cols): (usize, usize),
+        mode: NdMode,
+        first_row: usize,
+        mid: &mut [f64],
+        dst: &mut [f64],
+    ) {
+        let n = dst.len() / cols;
+        let same = &input[first_row * cols..(first_row + n) * cols];
+        match (self.axis0, self.axis1) {
+            (Some(w0), Some(w1)) => {
+                let mid = &mut mid[..n * cols];
+                correlate1d_cols_transpose_free(input, rows, cols, w0, mode, 0, first_row, mid);
+                correlate1d_rows(mid, n, cols, w1, mode, 0, dst);
+            }
+            (Some(w0), None) => {
+                correlate1d_cols_transpose_free(input, rows, cols, w0, mode, 0, first_row, dst);
+            }
+            (None, Some(w1)) => correlate1d_rows(same, n, cols, w1, mode, 0, dst),
+            (None, None) => dst.copy_from_slice(same),
+        }
+    }
+}
+
+/// Sum of separable correlations of one image, added in order.
+pub(crate) fn separable_sum_2d_into(
+    input: &[f64],
+    rows: usize,
+    cols: usize,
+    passes: &[Separable],
+    mode: NdMode,
+    out: &mut [f64],
+) {
+    assert_eq!(input.len(), rows * cols);
+    assert_eq!(out.len(), rows * cols);
+    if rows == 0 || cols == 0 {
+        return;
+    }
+    let step = strip_rows(cols).min(rows);
+    let mut mid = vec![0.0_f64; step * cols];
+    let mut term = vec![0.0_f64; if passes.len() > 1 { step * cols } else { 0 }];
+    for (k, dst) in out.chunks_mut(step * cols).enumerate() {
+        passes[0].strip(input, (rows, cols), mode, k * step, &mut mid, dst);
+        for pass in &passes[1..] {
+            let term = &mut term[..dst.len()];
+            pass.strip(input, (rows, cols), mode, k * step, &mut mid, term);
+            add_slice_f64(term, dst);
+        }
+    }
+}
+
 /// 2D separable Gaussian filter matching `scipy.ndimage.gaussian_filter`.
 ///
 /// Uses a transpose-free unit-stride AVX2 column pass followed by a 16-wide row pass.
@@ -773,30 +848,39 @@ pub fn gaussian_filter2d_f64(
     mode: NdMode,
     truncate: f64,
 ) -> Vec<f64> {
-    assert_eq!(input.len(), rows * cols);
-    if rows == 0 || cols == 0 {
-        return Vec::new();
-    }
-    let after_axis0 = if sigma_r > 0.0 {
-        let radius = (truncate * sigma_r + 0.5).floor() as usize;
-        let mut w = gaussian_kernel1d(sigma_r, 0, radius);
-        w.reverse();
-        let mut mid = vec![0.0_f64; rows * cols];
-        correlate1d_cols_transpose_free(input, rows, cols, &w, mode, 0, &mut mid);
-        Some(mid)
-    } else {
-        None
+    let mut out = vec![0.0_f64; input.len()];
+    gaussian_filter2d_f64_into(
+        input, rows, cols, sigma_r, sigma_c, mode, truncate, &mut out,
+    );
+    out
+}
+
+/// [`gaussian_filter2d_f64`] into a caller-provided image.
+#[allow(clippy::too_many_arguments)]
+pub fn gaussian_filter2d_f64_into(
+    input: &[f64],
+    rows: usize,
+    cols: usize,
+    sigma_r: f64,
+    sigma_c: f64,
+    mode: NdMode,
+    truncate: f64,
+    out: &mut [f64],
+) {
+    let weights = |sigma: f64| {
+        (sigma > 0.0).then(|| {
+            let radius = (truncate * sigma + 0.5).floor() as usize;
+            let mut w = gaussian_kernel1d(sigma, 0, radius);
+            w.reverse();
+            w
+        })
     };
-    let src_axis1: &[f64] = after_axis0.as_deref().unwrap_or(input);
-    if sigma_c > 0.0 {
-        let radius = (truncate * sigma_c + 0.5).floor() as usize;
-        let mut w = gaussian_kernel1d(sigma_c, 0, radius);
-        w.reverse();
-        let mut out = vec![0.0_f64; rows * cols];
-        correlate1d_rows(src_axis1, rows, cols, &w, mode, 0, &mut out);
-        return out;
-    }
-    after_axis0.unwrap_or_else(|| input.to_vec())
+    let (w0, w1) = (weights(sigma_r), weights(sigma_c));
+    let pass = Separable {
+        axis0: w0.as_deref(),
+        axis1: w1.as_deref(),
+    };
+    separable_sum_2d_into(input, rows, cols, &[pass], mode, out);
 }
 
 fn uniform_filter1d_line_with_buf(
@@ -853,97 +937,113 @@ pub fn uniform_filter2d_f64(
     size_c: usize,
     mode: NdMode,
 ) -> Vec<f64> {
+    let mut out = vec![0.0_f64; input.len()];
+    uniform_filter2d_f64_into(input, rows, cols, size_r, size_c, mode, &mut out);
+    out
+}
+
+/// [`uniform_filter2d_f64`] into a caller-provided image.
+pub fn uniform_filter2d_f64_into(
+    input: &[f64],
+    rows: usize,
+    cols: usize,
+    size_r: usize,
+    size_c: usize,
+    mode: NdMode,
+    out: &mut [f64],
+) {
     assert_eq!(input.len(), rows * cols);
+    assert_eq!(out.len(), rows * cols);
     if rows == 0 || cols == 0 {
-        return Vec::new();
+        return;
     }
-    let after_axis0 = if size_r > 1 {
-        let pad_top = (size_r / 2) as isize;
-        let inv_r = 1.0 / (size_r as f64);
-        let const_row = match mode {
-            NdMode::Constant(c) => vec![c; cols],
-            _ => Vec::new(),
-        };
-        let mut acc = vec![0.0_f64; cols];
+    let pad_top = (size_r / 2) as isize;
+    let inv_r = 1.0 / (size_r as f64);
+    let const_row = match mode {
+        NdMode::Constant(c) => vec![c; cols],
+        _ => Vec::new(),
+    };
+    let mut acc = vec![0.0_f64; if size_r > 1 { cols } else { 0 }];
+    if size_r > 1 {
         for k in 0..size_r {
             let srow = extended_row(input, rows, cols, (k as isize) - pad_top, mode, &const_row);
             for (a, &v) in acc.iter_mut().zip(srow.iter()) {
                 *a += v;
             }
         }
-        let mut mid = vec![0.0_f64; rows * cols];
-        for (m, &a) in mid[..cols].iter_mut().zip(acc.iter()) {
-            *m = a * inv_r;
+    }
+    // Running column sums, one output row at a time.
+    let mut column_pass = |first_row: usize, dst: &mut [f64]| {
+        for (r, dst) in (first_row..).zip(dst.chunks_exact_mut(cols)) {
+            if r == 0 {
+                for (m, &a) in dst.iter_mut().zip(acc.iter()) {
+                    *m = a * inv_r;
+                }
+                continue;
+            }
+            let row =
+                |i: usize| extended_row(input, rows, cols, i as isize - pad_top, mode, &const_row);
+            uniform_col_step_f64(&mut acc, row(r + size_r - 1), row(r - 1), inv_r, dst);
         }
-        for r in 1..rows {
-            let add_row = extended_row(
-                input,
-                rows,
-                cols,
-                ((r + size_r - 1) as isize) - pad_top,
-                mode,
-                &const_row,
-            );
-            let sub_row = extended_row(
-                input,
-                rows,
-                cols,
-                ((r - 1) as isize) - pad_top,
-                mode,
-                &const_row,
-            );
-            uniform_col_step_f64(
-                &mut acc,
-                add_row,
-                sub_row,
-                inv_r,
-                &mut mid[r * cols..(r + 1) * cols],
-            );
-        }
-        Some(mid)
-    } else {
-        None
     };
+    let step = strip_rows(cols).min(rows);
+    let both = size_r > 1 && size_c > 1;
+    let mut mid = vec![0.0_f64; if both { step * cols } else { 0 }];
+    let mut bufs: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(cols + size_c));
+    for (k, dst) in out.chunks_mut(step * cols).enumerate() {
+        let first_row = k * step;
+        let same = &input[first_row * cols..first_row * cols + dst.len()];
+        if both {
+            let mid = &mut mid[..dst.len()];
+            column_pass(first_row, mid);
+            uniform_rows(mid, cols, size_c, mode, &mut bufs, dst);
+        } else if size_r > 1 {
+            column_pass(first_row, dst);
+        } else if size_c > 1 {
+            uniform_rows(same, cols, size_c, mode, &mut bufs, dst);
+        } else {
+            dst.copy_from_slice(same);
+        }
+    }
+}
 
-    let src_axis1: &[f64] = after_axis0.as_deref().unwrap_or(input);
-    if size_c > 1 {
-        let mut out = vec![0.0_f64; rows * cols];
+/// `uniform_filter1d` along every row, four rows at a time.
+fn uniform_rows(
+    src_axis1: &[f64],
+    cols: usize,
+    size_c: usize,
+    mode: NdMode,
+    [b0, b1, b2, b3]: &mut [Vec<f64>; 4],
+    out: &mut [f64],
+) {
+    let rows = out.len() / cols;
+    {
         let size1 = size_c / 2;
         let size2 = size_c - size1 - 1;
         let inv_c = 1.0 / (size_c as f64);
-        let mut b0 = Vec::with_capacity(cols + size_c);
-        let mut b1 = Vec::with_capacity(cols + size_c);
-        let mut b2 = Vec::with_capacity(cols + size_c);
-        let mut b3 = Vec::with_capacity(cols + size_c);
         let mut r = 0usize;
         while r + 4 <= rows {
-            extend_line_into(
-                &src_axis1[r * cols..(r + 1) * cols],
-                size1,
-                size2,
-                mode,
-                &mut b0,
-            );
+            extend_line_into(&src_axis1[r * cols..(r + 1) * cols], size1, size2, mode, b0);
             extend_line_into(
                 &src_axis1[(r + 1) * cols..(r + 2) * cols],
                 size1,
                 size2,
                 mode,
-                &mut b1,
+                b1,
             );
             extend_line_into(
                 &src_axis1[(r + 2) * cols..(r + 3) * cols],
                 size1,
                 size2,
                 mode,
-                &mut b2,
+                b2,
             );
             extend_line_into(
                 &src_axis1[(r + 3) * cols..(r + 4) * cols],
                 size1,
                 size2,
                 mode,
-                &mut b3,
+                b3,
             );
             let (mut a0, mut a1, mut a2, mut a3) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
             for k in 0..size_c {
@@ -979,33 +1079,30 @@ pub fn uniform_filter2d_f64(
                 size_c,
                 mode,
                 0,
-                &mut b0,
+                b0,
                 &mut out[r * cols..(r + 1) * cols],
             );
             r += 1;
         }
-        return out;
     }
-    after_axis0.unwrap_or_else(|| input.to_vec())
 }
 
-fn separable_2d_f64(
+const DIFF: [f64; 3] = [-1.0, 0.0, 1.0];
+
+fn edge_2d_into(
     input: &[f64],
-    rows: usize,
-    cols: usize,
-    w_axis0: &[f64],
-    w_axis1: &[f64],
+    (rows, cols): (usize, usize),
+    axis: usize,
+    smooth: &[f64],
     mode: NdMode,
-) -> Vec<f64> {
-    assert_eq!(input.len(), rows * cols);
-    if rows == 0 || cols == 0 {
-        return Vec::new();
-    }
-    let mut mid = vec![0.0_f64; rows * cols];
-    correlate1d_cols_transpose_free(input, rows, cols, w_axis0, mode, 0, &mut mid);
-    let mut out = vec![0.0_f64; rows * cols];
-    correlate1d_rows(&mid, rows, cols, w_axis1, mode, 0, &mut out);
-    out
+    out: &mut [f64],
+) {
+    let (axis0, axis1) = match axis {
+        0 => (Some(&DIFF[..]), Some(smooth)),
+        1 => (Some(smooth), Some(&DIFF[..])),
+        _ => panic!("edge filter: axis must be 0 or 1"),
+    };
+    separable_sum_2d_into(input, rows, cols, &[Separable { axis0, axis1 }], mode, out);
 }
 
 /// 2D Sobel edge filter matching `scipy.ndimage.sobel(input, axis=axis, mode=mode)`.
@@ -1016,13 +1113,21 @@ pub fn sobel_2d_f64(
     axis: usize,
     mode: NdMode,
 ) -> Vec<f64> {
-    let diff = [-1.0_f64, 0.0, 1.0];
-    let smooth = [1.0_f64, 2.0, 1.0];
-    match axis {
-        0 => separable_2d_f64(input, rows, cols, &diff, &smooth, mode),
-        1 => separable_2d_f64(input, rows, cols, &smooth, &diff, mode),
-        _ => panic!("sobel_2d_f64: axis must be 0 or 1"),
-    }
+    let mut out = vec![0.0_f64; input.len()];
+    sobel_2d_f64_into(input, rows, cols, axis, mode, &mut out);
+    out
+}
+
+/// [`sobel_2d_f64`] into a caller-provided image.
+pub fn sobel_2d_f64_into(
+    input: &[f64],
+    rows: usize,
+    cols: usize,
+    axis: usize,
+    mode: NdMode,
+    out: &mut [f64],
+) {
+    edge_2d_into(input, (rows, cols), axis, &[1.0, 2.0, 1.0], mode, out);
 }
 
 /// 2D Prewitt edge filter matching `scipy.ndimage.prewitt(input, axis=axis, mode=mode)`.
@@ -1033,30 +1138,44 @@ pub fn prewitt_2d_f64(
     axis: usize,
     mode: NdMode,
 ) -> Vec<f64> {
-    let diff = [-1.0_f64, 0.0, 1.0];
-    let smooth = [1.0_f64, 1.0, 1.0];
-    match axis {
-        0 => separable_2d_f64(input, rows, cols, &diff, &smooth, mode),
-        1 => separable_2d_f64(input, rows, cols, &smooth, &diff, mode),
-        _ => panic!("prewitt_2d_f64: axis must be 0 or 1"),
-    }
+    let mut out = vec![0.0_f64; input.len()];
+    prewitt_2d_f64_into(input, rows, cols, axis, mode, &mut out);
+    out
+}
+
+/// [`prewitt_2d_f64`] into a caller-provided image.
+pub fn prewitt_2d_f64_into(
+    input: &[f64],
+    rows: usize,
+    cols: usize,
+    axis: usize,
+    mode: NdMode,
+    out: &mut [f64],
+) {
+    edge_2d_into(input, (rows, cols), axis, &[1.0, 1.0, 1.0], mode, out);
 }
 
 /// 2D discrete Laplacian matching `scipy.ndimage.laplace(input, mode=mode)`.
 pub fn laplace_2d_f64(input: &[f64], rows: usize, cols: usize, mode: NdMode) -> Vec<f64> {
-    assert_eq!(input.len(), rows * cols);
-    if rows == 0 || cols == 0 {
-        return Vec::new();
-    }
-    let w = [1.0_f64, -2.0, 1.0];
-    let mut out0 = vec![0.0_f64; rows * cols];
-    correlate1d_cols_transpose_free(input, rows, cols, &w, mode, 0, &mut out0);
-    let mut out1 = vec![0.0_f64; rows * cols];
-    correlate1d_rows(input, rows, cols, &w, mode, 0, &mut out1);
-    for (a, b) in out0.iter_mut().zip(out1.iter()) {
-        *a += *b;
-    }
-    out0
+    let mut out = vec![0.0_f64; input.len()];
+    laplace_2d_f64_into(input, rows, cols, mode, &mut out);
+    out
+}
+
+/// [`laplace_2d_f64`] into a caller-provided image.
+pub fn laplace_2d_f64_into(input: &[f64], rows: usize, cols: usize, mode: NdMode, out: &mut [f64]) {
+    let w = Some(&[1.0_f64, -2.0, 1.0][..]);
+    let passes = [
+        Separable {
+            axis0: w,
+            axis1: None,
+        },
+        Separable {
+            axis0: None,
+            axis1: w,
+        },
+    ];
+    separable_sum_2d_into(input, rows, cols, &passes, mode, out);
 }
 
 // ============================================================================

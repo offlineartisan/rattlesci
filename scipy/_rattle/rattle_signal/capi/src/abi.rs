@@ -15,6 +15,16 @@ pub fn guard(f: impl FnOnce() -> i32) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(PANICKED)
 }
 
+/// Whether no value is NaN or infinite.
+///
+/// For kernels that also multiply by padding or go through an FFT, where the reach of a NaN is not
+/// SciPy's. They decline such input.
+pub fn all_finite<T: Copy + Into<f64>>(x: &[T]) -> bool {
+    // Fixed blocks without an early exit inside, so that the loop vectorizes.
+    x.chunks(1024)
+        .all(|block| block.iter().fold(true, |ok, &v| ok & v.into().is_finite()))
+}
+
 /// `slice::from_raw_parts` that accepts a null or dangling pointer when `len == 0`.
 pub unsafe fn slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
     if len == 0 {

@@ -86,6 +86,24 @@ fn is_disjoint<T>(a: *const T, a_len: usize, b: *const T, b_len: usize) -> bool 
     a1 <= b0 || b1 <= a0
 }
 
+/// Runs a filter from `input` straight into `out`. The input is copied only if the two overlap.
+unsafe fn filter_into(
+    input: *const f64,
+    out: *mut f64,
+    len: usize,
+    filter: impl FnOnce(&[f64], &mut [f64]),
+) {
+    unsafe {
+        let src = slice(input, len);
+        if is_disjoint(input, len, out, len) {
+            filter(src, slice_mut(out, len));
+        } else {
+            let copy = src.to_vec();
+            filter(&copy, slice_mut(out, len));
+        }
+    }
+}
+
 /// Write a `Vec<f64>` result into `out`, which may alias `input`.
 #[inline]
 unsafe fn write_out(out: *mut f64, res: &[f64]) {
@@ -447,11 +465,11 @@ pub unsafe extern "C" fn rsci_gaussian_filter2d_f64(
         let Some(nd_mode) = decode_mode(mode, cval) else {
             return DECLINED;
         };
-        let inp = slice(input, rows * cols);
-        let y = rattle_signal::gaussian_filter2d_f64(
-            inp, rows, cols, sigma_r, sigma_c, nd_mode, truncate,
-        );
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::gaussian_filter2d_f64_into(
+                inp, rows, cols, sigma_r, sigma_c, nd_mode, truncate, out,
+            );
+        });
         OK
     })
 }
@@ -518,9 +536,9 @@ pub unsafe extern "C" fn rsci_uniform_filter2d_f64(
         let Some(nd_mode) = decode_mode(mode, cval) else {
             return DECLINED;
         };
-        let inp = slice(input, rows * cols);
-        let y = rattle_signal::uniform_filter2d_f64(inp, rows, cols, size_r, size_c, nd_mode);
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::uniform_filter2d_f64_into(inp, rows, cols, size_r, size_c, nd_mode, out);
+        });
         OK
     })
 }
@@ -572,9 +590,9 @@ pub unsafe extern "C" fn rsci_sobel_2d_f64(
         let Some(nd_mode) = decode_mode(mode, cval) else {
             return DECLINED;
         };
-        let inp = slice(input, rows * cols);
-        let y = rattle_signal::sobel_2d_f64(inp, rows, cols, axis, nd_mode);
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::sobel_2d_f64_into(inp, rows, cols, axis, nd_mode, out);
+        });
         OK
     })
 }
@@ -597,9 +615,9 @@ pub unsafe extern "C" fn rsci_prewitt_2d_f64(
         let Some(nd_mode) = decode_mode(mode, cval) else {
             return DECLINED;
         };
-        let inp = slice(input, rows * cols);
-        let y = rattle_signal::prewitt_2d_f64(inp, rows, cols, axis, nd_mode);
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::prewitt_2d_f64_into(inp, rows, cols, axis, nd_mode, out);
+        });
         OK
     })
 }
@@ -621,9 +639,9 @@ pub unsafe extern "C" fn rsci_laplace_2d_f64(
         let Some(nd_mode) = decode_mode(mode, cval) else {
             return DECLINED;
         };
-        let inp = slice(input, rows * cols);
-        let y = rattle_signal::laplace_2d_f64(inp, rows, cols, nd_mode);
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::laplace_2d_f64_into(inp, rows, cols, nd_mode, out);
+        });
         OK
     })
 }
@@ -677,11 +695,11 @@ pub unsafe extern "C" fn rsci_gaussian_laplace_2d_f64(
         let Some(nd_mode) = decode_mode(mode, cval) else {
             return DECLINED;
         };
-        let inp = slice(input, rows * cols);
-        let y = rattle_signal::gaussian_laplace_2d_f64(
-            inp, rows, cols, sigma_r, sigma_c, nd_mode, truncate,
-        );
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::gaussian_laplace_2d_f64_into(
+                inp, rows, cols, sigma_r, sigma_c, nd_mode, truncate, out,
+            );
+        });
         OK
     })
 }
@@ -778,11 +796,11 @@ pub unsafe extern "C" fn rsci_gaussian_gradient_magnitude_2d_f64(
         let Some(nd_mode) = decode_mode(mode, cval) else {
             return DECLINED;
         };
-        let inp = slice(input, rows * cols);
-        let y = rattle_signal::gaussian_gradient_magnitude_2d_f64(
-            inp, rows, cols, sigma_r, sigma_c, nd_mode, truncate,
-        );
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::gaussian_gradient_magnitude_2d_f64_into(
+                inp, rows, cols, sigma_r, sigma_c, nd_mode, truncate, out,
+            );
+        });
         OK
     })
 }
@@ -857,8 +875,9 @@ pub unsafe extern "C" fn rsci_minimum_filter2d_f64(
         if mode_cval_is_nan(nd_mode) || has_nan(inp) {
             return DECLINED;
         }
-        let y = rattle_signal::minimum_filter2d_f64(inp, rows, cols, size_r, size_c, nd_mode);
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::minimum_filter2d_f64_into(inp, rows, cols, size_r, size_c, nd_mode, out);
+        });
         OK
     })
 }
@@ -886,8 +905,9 @@ pub unsafe extern "C" fn rsci_maximum_filter2d_f64(
         if mode_cval_is_nan(nd_mode) || has_nan(inp) {
             return DECLINED;
         }
-        let y = rattle_signal::maximum_filter2d_f64(inp, rows, cols, size_r, size_c, nd_mode);
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::maximum_filter2d_f64_into(inp, rows, cols, size_r, size_c, nd_mode, out);
+        });
         OK
     })
 }
@@ -942,8 +962,9 @@ pub unsafe extern "C" fn rsci_median_filter2d_f64(
         if mode_cval_is_nan(nd_mode) || has_nan(inp) {
             return DECLINED;
         }
-        let y = rattle_signal::median_filter2d_f64(inp, rows, cols, size_r, size_c, nd_mode);
-        write_out(out, &y);
+        filter_into(input, out, rows * cols, |inp, out| {
+            rattle_signal::median_filter2d_f64_into(inp, rows, cols, size_r, size_c, nd_mode, out);
+        });
         OK
     })
 }

@@ -228,10 +228,19 @@ def _try_prewitt2d(inp, axis, out, mode, cval):
     return False
 
 
+def _in_place(inp, out):
+    """Whether SciPy would read input that it has already overwritten.
+
+    Its filters that sum a derivative along each axis do so when the output is the input, and the
+    result differs from the one with a separate output.
+    """
+    return np.may_share_memory(inp, out)
+
+
 def _try_laplace2d(inp, out, mode, cval, axes):
     if (not _LAPLACE2D.on or inp.ndim != 2
             or (axes is not None and axes != (0, 1))
-            or not _is_f64_contig_pair(inp, out)):
+            or not _is_f64_contig_pair(inp, out) or _in_place(inp, out)):
         return False
     code = _mode_code(mode)
     if code is None:
@@ -246,7 +255,7 @@ def _try_gaussian_laplace(inp, out, sigmas, mode, cval, axes, kwargs):
     ndim = inp.ndim
     if (not _GAUSS_LAPLACE.on or ndim not in (1, 2, 3)
             or axes != tuple(range(ndim))
-            or not _is_f64_contig_pair(inp, out)):
+            or not _is_f64_contig_pair(inp, out) or _in_place(inp, out)):
         return False
     if not set(kwargs).issubset({"truncate"}):
         return False
@@ -275,7 +284,7 @@ def _try_gaussian_gradient_magnitude(inp, out, sigmas, mode, cval, axes, kwargs)
     ndim = inp.ndim
     if (not _GAUSS_GRAD_MAG.on or ndim not in (1, 2, 3)
             or axes != tuple(range(ndim))
-            or not _is_f64_contig_pair(inp, out)):
+            or not _is_f64_contig_pair(inp, out) or _in_place(inp, out)):
         return False
     if not set(kwargs).issubset({"truncate"}):
         return False
