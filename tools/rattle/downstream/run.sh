@@ -41,7 +41,7 @@ rust="$(find "$root/build-install" -name site-packages -print -quit)"
     echo "not pinned, $(sysctl -n machdep.cpu.brand_string)"
   fi
   echo "kernel $(uname -sr), $("$py" -V)"
-  uv pip freeze --python "$py" --target "$work/site" 2>/dev/null
+  "$py" -c 'import importlib.metadata as m, sys; print("\n".join(sorted((d.metadata["Name"] + "==" + d.version for d in m.distributions(path=[sys.argv[1]])), key=str.lower)))' "$work/site"
 } > "$results/environment.txt"
 status=0
 for ((round = 1; round <= ${ROUNDS:-10}; round++)); do

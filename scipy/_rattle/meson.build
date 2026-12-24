@@ -37,6 +37,7 @@ if cargo.found()
     console: true,
     install: true,
     install_dir: py3.get_install_dir() / 'scipy' / '_rattle',
+    install_tag: 'runtime',  # Meson guesses this for .so but not for .dylib
   )
 
   _rattle_pxd = [
