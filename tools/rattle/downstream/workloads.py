@@ -1,13 +1,17 @@
 """Downstream workloads: each package's public API on synthetic data, at ordinary settings.
 
-``workloads.py <config> <out.json> [outputs.npz]`` times every workload in this process.
+``workloads.py <config> <scipy dir> <seed> <out>`` times these, ``holdout.py`` and ``holdout2.py`` in one
+process, in an order set by the seed. Kernels were tuned after these calls were first timed.
 ``run.sh`` starts one process per SciPy build and ``report.py`` merges the results.
 Inputs are made with rattle off, so every build filters the same samples.
 """
 import contextlib
+import hashlib
 import json
 import logging
 import os
+import random
+import resource
 import sys
 import time
 import warnings
@@ -19,7 +23,7 @@ logging.disable(logging.CRITICAL)
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 REPEATS = int(os.environ.get("REPEATS", 7))
-BUDGET = 6.0  # seconds per workload, after the warm-up call
+BUDGET = 2.0  # seconds per workload, after the warm-up call
 
 
 def eeg():
@@ -232,9 +236,21 @@ WORKLOADS = [
 ]
 
 
+def flatten(value):
+    """The call's result as float64 or complex128, which hold every smaller type exactly."""
+    array = np.asarray(value)
+    return array.astype(complex if array.dtype.kind == "c" else float)
+
+
+def digest(array):
+    return hashlib.sha256(repr(array.shape).encode() + np.ascontiguousarray(array).tobytes()).hexdigest()[:16]
+
+
 def main():
-    config, out = sys.argv[1:3]
+    config, expected, seed, out = sys.argv[1:5]
     import scipy
+    if not scipy.__file__.startswith(expected + os.sep):
+        sys.exit(f"{config}: imported {scipy.__file__}, not the SciPy in {expected}")
     try:
         from scipy import _rattle
         backend, mode, routes = _rattle.backend(), _rattle.get_mode(), _rattle.routes
@@ -242,16 +258,24 @@ def main():
     except ImportError:
         backend, mode, routes = "pypi wheel", "-", dict
         native = contextlib.nullcontext
-    result = {"config": config, "scipy": scipy.__file__, "backend": backend, "mode": mode,
-              "times": {}, "routes": {}, "errors": {}}
+    from holdout import HOLDOUT
+    from holdout2 import HOLDOUT2
+    jobs = [(group, *w) for group, calls in (("first", WORKLOADS), ("holdout", HOLDOUT), ("holdout 2", HOLDOUT2))
+            for w in calls]
+    random.Random(seed).shuffle(jobs)
+    result = {"config": config, "scipy": scipy.__version__, "backend": backend, "mode": mode,
+              "cpu": sorted(getattr(os, "sched_getaffinity", lambda _: ())(0)), "times": {}, "routes": {}, "digests": {},
+              "errors": {}}
     outputs = {}
-    for i, (package, label, make) in enumerate(WORKLOADS):
-        key = f"{package}|{label}"
+    preempted = resource.getrusage(resource.RUSAGE_SELF).ru_nivcsw
+    for group, package, label, make in jobs:
+        key = f"{group}|{package}|{label}"
         try:
             with native():
                 call = make()
             before = {n: r.hits for n, r in routes().items()}
-            outputs[str(i)] = np.asarray(call(), dtype=float)
+            outputs[key] = flatten(call())
+            result["digests"][key] = digest(outputs[key])
             result["routes"][key] = {n: r.hits - before.get(n, 0) for n, r in routes().items()
                                      if r.hits > before.get(n, 0)}
             times = []
@@ -260,14 +284,16 @@ def main():
                 call()
                 times.append(time.perf_counter() - start)
             result["times"][key] = times
-            print(f"{config:8} {min(times) * 1e3:10.2f} ms  {key}", flush=True)
         except Exception as error:
             result["errors"][key] = repr(error)
-            print(f"{config:8} ERROR {key}: {error!r}", flush=True)
-    with open(out, "w") as file:
+            print(f"{config}: ERROR {key}: {error!r}", flush=True)
+    result["load"] = os.getloadavg()[0]
+    result["preempted"] = resource.getrusage(resource.RUSAGE_SELF).ru_nivcsw - preempted
+    with open(out + ".json", "w") as file:
         json.dump(result, file, indent=1)
-    if len(sys.argv) > 3:
-        np.savez(sys.argv[3], **outputs)
+    if not os.path.exists(f"{os.path.dirname(out)}/{config}.npz"):
+        np.savez(f"{os.path.dirname(out)}/{config}.npz", **{k.replace("/", "%"): v for k, v in outputs.items()})
+    sys.exit(bool(result["errors"]))
 
 
 if __name__ == "__main__":
