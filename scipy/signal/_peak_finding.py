@@ -13,6 +13,7 @@ from ._peak_finding_utils import (
     _peak_prominences,
     _peak_widths
 )
+from ._rattle_sigconv import _try_argrel, _try_find_peaks_cwt
 
 
 __all__ = ['argrelmin', 'argrelmax', 'argrelextrema', 'peak_prominences',
@@ -135,6 +136,9 @@ def argrelmin(data, axis=0, order=1, mode='clip'):
     (array([0, 2]), array([2, 1]))
 
     """
+    res = _try_argrel(data, axis, order, mode, False)
+    if res is not None:
+        return res
     return argrelextrema(data, np.less, axis, order, mode)
 
 
@@ -192,6 +196,9 @@ def argrelmax(data, axis=0, order=1, mode='clip'):
     >>> argrelmax(y, axis=1)
     (array([0]), array([1]))
     """
+    res = _try_argrel(data, axis, order, mode, True)
+    if res is not None:
+        return res
     return argrelextrema(data, np.greater, axis, order, mode)
 
 
@@ -1287,6 +1294,11 @@ def find_peaks_cwt(vector, widths, wavelet=None, max_distances=None,
     ([32], array([ 1.6]), array([ 0.9995736]))
 
     """
+    res = _try_find_peaks_cwt(vector, widths, wavelet, max_distances, gap_thresh,
+                              min_length, min_snr, noise_perc, window_size)
+    if res is not None:
+        return res
+
     widths = np.atleast_1d(np.asarray(widths))
 
     if gap_thresh is None:

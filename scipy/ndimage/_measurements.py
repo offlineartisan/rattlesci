@@ -33,6 +33,7 @@ from . import _ni_support
 from . import _ni_label
 from . import _nd_image
 from . import _morphology
+from . import _rattle_ndgeom
 
 __all__ = ['label', 'find_objects', 'labeled_comprehension', 'sum', 'mean',
            'variance', 'standard_deviation', 'minimum', 'maximum', 'median',
@@ -215,7 +216,9 @@ def label(input, structure=None, output=None):
             return output, maxlabel
 
     try:
-        max_label = _ni_label._label(input, structure, output)
+        max_label = _rattle_ndgeom._try_label(input, structure, output)
+        if max_label is None:
+            max_label = _ni_label._label(input, structure, output)
     except _ni_label.NeedMoreBits as e:
         # Make another attempt with enough bits, then try to cast to the
         # new type.
@@ -305,6 +308,9 @@ def find_objects(input, max_label=0):
     if max_label < 1:
         max_label = input.max()
 
+    res = _rattle_ndgeom._try_find_objects(input, max_label)
+    if res is not None:
+        return res
     return _nd_image.find_objects(input, max_label)
 
 
@@ -753,9 +759,11 @@ def sum_labels(input, labels=None, index=None):
 
 
     """
+    res = _rattle_ndgeom._try_labeled_stat(input, labels, index, 0)
+    if res is not None:
+        return res
     count, sum = _stats(input, labels, index)
     return sum
-
 
 def mean(input, labels=None, index=None):
     """
@@ -806,6 +814,9 @@ def mean(input, labels=None, index=None):
 
     """
 
+    res = _rattle_ndgeom._try_labeled_stat(input, labels, index, 1)
+    if res is not None:
+        return res
     count, sum = _stats(input, labels, index)
     return sum / np.asanyarray(count).astype(np.float64)
 
@@ -859,6 +870,9 @@ def variance(input, labels=None, index=None):
     6.1875
 
     """
+    res = _rattle_ndgeom._try_labeled_stat(input, labels, index, 2)
+    if res is not None:
+        return res
     count, sum, sum_c_sq = _stats(input, labels, index, centered=True)
     return sum_c_sq / np.asanyarray(count).astype(float)
 
@@ -912,6 +926,9 @@ def standard_deviation(input, labels=None, index=None):
     2.4874685927665499
 
     """
+    res = _rattle_ndgeom._try_labeled_stat(input, labels, index, 3)
+    if res is not None:
+        return res
     return np.sqrt(variance(input, labels, index))
 
 
@@ -1094,6 +1111,9 @@ def minimum(input, labels=None, index=None):
     1
 
     """
+    res = _rattle_ndgeom._try_labeled_stat(input, labels, index, 4)
+    if res is not None:
+        return res
     return _select(input, labels, index, find_min=True)[0]
 
 
@@ -1174,6 +1194,9 @@ def maximum(input, labels=None, index=None):
     [5, 7, 9]
 
     """
+    res = _rattle_ndgeom._try_labeled_stat(input, labels, index, 5)
+    if res is not None:
+        return res
     return _select(input, labels, index, find_max=True)[0]
 
 
@@ -1236,6 +1259,9 @@ def median(input, labels=None, index=None):
     3.0
 
     """
+    res = _rattle_ndgeom._try_labeled_stat(input, labels, index, 6)
+    if res is not None:
+        return res
     return _select(input, labels, index, find_median=True)[0]
 
 
@@ -1457,6 +1483,9 @@ def extrema(input, labels=None, index=None):
     (1, 9, (0, 0), (3, 0))
 
     """
+    res = _rattle_ndgeom._try_extrema(input, labels, index)
+    if res is not None:
+        return res
     dims = np.array(np.asarray(input).shape)
     # see np.unravel_index to understand this line.
     dim_prod = np.cumprod([1] + list(dims[:0:-1]))[::-1]
@@ -1544,6 +1573,9 @@ def center_of_mass(input, labels=None, index=None):
     (inf,)
     """
     input = np.asarray(input)
+    res = _rattle_ndgeom._try_center_of_mass(input, labels, index)
+    if res is not None:
+        return res
     normalizer = sum_labels(input, labels, index)
     grids = np.ogrid[[slice(0, i) for i in input.shape]]
 
@@ -1609,6 +1641,9 @@ def histogram(input, min, max, bins, labels=None, index=None):
     array([0, 0, 1, 1, 0, 0, 1, 1, 0, 0])
 
     """
+    res = _rattle_ndgeom._try_histogram(input, min, max, bins, labels, index)
+    if res is not None:
+        return res
     _bins = np.linspace(min, max, bins + 1)
 
     def _hist(vals):
@@ -1685,5 +1720,6 @@ def watershed_ift(input, markers, structure=None, output=None):
         output = markers.dtype
 
     output = _ni_support._get_output(output, input)
-    _nd_image.watershed_ift(input, markers, structure, output)
+    if not _rattle_ndgeom._try_watershed_ift(input, markers, structure, output):
+        _nd_image.watershed_ift(input, markers, structure, output)
     return output

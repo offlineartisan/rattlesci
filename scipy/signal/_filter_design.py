@@ -16,6 +16,7 @@ from scipy._lib import doccer
 from scipy._lib._util import float_factorial
 from scipy.signal._arraytools import _validate_fs
 from scipy.signal import _polyutils as _pu
+from scipy.signal import _rattle_design
 
 import scipy._external.array_api_extra as xpx
 from scipy._lib._array_api import (
@@ -242,6 +243,12 @@ def freqs(b, a, worN=200, plot=None):
         w = findfreqs(b, a, worN)
     else:
         w = xpx.atleast_nd(xp.asarray(worN), ndim=1, xp=xp)
+        _res = _rattle_design.try_freqs(b, a, w)
+        if _res is not None:
+            w, h = _res
+            if plot is not None:
+                plot(w, h)
+            return w, h
 
     s = 1j * w
     h = _pu.polyval(b, s, xp=xp) / _pu.polyval(a, s, xp=xp)
@@ -329,6 +336,10 @@ def freqs_zpk(z, p, k, worN=200):
         w = worN
 
     w = xpx.atleast_nd(xp.asarray(w), ndim=1, xp=xp)
+    if worN is not None and not _is_int_type(worN):
+        _res = _rattle_design.try_freqs_zpk(z, p, k, w)
+        if _res is not None:
+            return _res
     s = 1j * w
     num = _pu.npp_polyvalfromroots(s, z, xp=xp)
     den = _pu.npp_polyvalfromroots(s, p, xp=xp)
@@ -551,6 +562,13 @@ def freqz(b, a=1, worN=512, whole=False, plot=None, fs=2*pi,
                 h = h[..., 0]
                 # Move the first axis of h to the end.
                 h = xp.moveaxis(h, 0, -1)
+        elif not include_nyquist:
+            _res = _rattle_design.try_freqz(b, a, N, whole, fs)
+            if _res is not None:
+                w, h = _res
+                if plot is not None:
+                    plot(w, h)
+                return w, h
     else:
         if isinstance(worN, complex):
             # backwards compat
@@ -674,8 +692,16 @@ def freqz_zpk(z, p, k, worN=512, whole=False, fs=2*pi):
 
     if worN is None:
         # For backwards compatibility
+        _res = _rattle_design.try_freqz_zpk(z, p, k, 512, whole, fs)
+        if _res is not None:
+            return _res
         w = xp.linspace(0, lastpoint, 512, endpoint=False, dtype=res_dtype)
     elif _is_int_type(worN):
+        _N = operator.index(worN)
+        if _N > 0:
+            _res = _rattle_design.try_freqz_zpk(z, p, k, _N, whole, fs)
+            if _res is not None:
+                return _res
         w = xp.linspace(0, lastpoint, worN, endpoint=False, dtype=res_dtype)
     else:
         w = xp.asarray(worN)
@@ -783,12 +809,19 @@ def group_delay(system, w=512, whole=False, fs=2*pi):
     fs = _validate_fs(fs, allow_none=False)
 
     if _is_int_type(w):
+        if w > 0:
+            _res = _rattle_design.try_group_delay(b, a, operator.index(w), whole, fs)
+            if _res is not None:
+                return _res
         if whole:
             w = np.linspace(0, 2 * pi, w, endpoint=False)
         else:
             w = np.linspace(0, pi, w, endpoint=False)
     else:
         w = np.atleast_1d(w)
+        _res = _rattle_design.try_group_delay(b, a, w, whole, fs)
+        if _res is not None:
+            return _res
         w = 2*pi*w/fs
 
     c = np.convolve(b, np.conjugate(a[::-1]))
@@ -959,6 +992,12 @@ def freqz_sos(sos, worN=512, whole=False, fs=2*pi):
     sos, n_sections = _validate_sos(sos, xp)
     if n_sections == 0:
         raise ValueError('Cannot compute frequencies with no sections')
+    if worN is None or _is_int_type(worN):
+        _N = 512 if worN is None else operator.index(worN)
+        if _N > 0:
+            _res = _rattle_design.try_freqz_sos(sos, _N, whole, fs)
+            if _res is not None:
+                return _res
     h = 1.
     for j in range(sos.shape[0]):
         row = sos[j, :]

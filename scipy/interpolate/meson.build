@@ -89,6 +89,7 @@ py3.install_sources([
     '_regrid.py',
     '_rgi.py',
     '_rattle_interp1d.py',
+    '_rattle_interpnd.py',
     '_ndbspline.py',
     'dfitpack.py',
     'fitpack.py',

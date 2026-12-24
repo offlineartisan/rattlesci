@@ -2,12 +2,14 @@
 # Development entry point for the rattle-signal integration. Run from anywhere in a checkout.
 # Set SPIN_BUILD_DIR=build-<area> to isolate parallel builds in the same checkout.
 #
-#   tools/rattle/dev setup              fetch submodules (needed once per worktree)
-#   tools/rattle/dev build [args...]    build into ${SPIN_BUILD_DIR:-build}-install/
-#   tools/rattle/dev test <args>        pytest inside ${SPIN_BUILD_DIR:-build}-install/
-#   tools/rattle/dev python <args>      python with the built SciPy importable
-#   tools/rattle/dev bench <area>       time an area's cases, SciPy kernel vs rattle-signal
-#   tools/rattle/dev crate              fmt, clippy and tests of the C ABI crate
+#   tools/rattle/dev setup                    fetch submodules (needed once per worktree)
+#   tools/rattle/dev toolchain [checkout]      get the pinned Rattle toolchain for --proved into .rattle/
+#   tools/rattle/dev build [--proved] [args]  build into ${SPIN_BUILD_DIR:-build}-install/
+#   tools/rattle/dev prove [bazel args...]    verify in-tree Rattle proofs & build proved .so
+#   tools/rattle/dev test <args>              pytest inside ${SPIN_BUILD_DIR:-build}-install/
+#   tools/rattle/dev python <args>            python with the built SciPy importable
+#   tools/rattle/dev bench <area>             time an area's cases, SciPy kernel vs rattle-signal
+#   tools/rattle/dev crate [--proved]         fmt, clippy and tests of the C ABI crate
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
@@ -15,24 +17,155 @@ main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 bdir="${SPIN_BUILD_DIR:-build}"
 idir="$root/${bdir}-install"
 pixi="${PIXI:-$(mise which pixi --tool pixi@0.87.0 2>/dev/null || command -v pixi)}"
+# The published rattlecage commit that holds the shared proofs and pins the Rattle sources.
+rattlecage_url=https://github.com/offlineartisan/rattlecage.git
+rattlecage_commit=beb8a1ddfbb03ab244fd52bc6e5bee5933612151
+need_toolchain() {
+  local dir="${RATTLE_ROOT:-$root/.rattle}"
+  if [[ ! -x "$dir/rattle/build/rattle" ]]; then
+    echo "error: no Rattle compiler at '$dir/rattle/build/rattle'; run 'tools/rattle/dev toolchain'" >&2
+    exit 1
+  fi
+}
 # Lets builds share compiler results despite different paths.
 export CCACHE_BASEDIR="$root" CCACHE_NOHASHDIR=1
-run() { local env="$1"; shift; "$pixi" run --locked --manifest-path "$main/pixi.toml" -e "$env" "$@"; }
-site() { find "$idir" -name site-packages -type d | head -1; }
+run() { local env="$1"; shift; "$pixi" run -q --locked --manifest-path "$main/pixi.toml" -e "$env" "$@"; }
+site() {
+  if [[ ! -d "$idir" ]]; then
+    echo "error: build install directory '$idir' does not exist; run 'tools/rattle/dev build' first" >&2
+    return 1
+  fi
+  local found
+  found="$(find "$idir" -name site-packages -type d -print -quit)"
+  if [[ -z "$found" ]]; then
+    echo "error: no site-packages directory found under '$idir'" >&2
+    return 1
+  fi
+  printf '%s\n' "$found"
+}
+unwrap_compiler() {
+  local tok base
+  for tok in $1; do
+    case "$tok" in
+      -*|*=*) [[ "$tok" == /* || "$tok" == .* ]] || continue ;;
+    esac
+    base="${tok##*/}"
+    case "$base" in
+      ccache|sccache|distcc|icecc|env) continue ;;
+    esac
+    printf '%s\n' "$tok"
+    return 0
+  done
+  return 1
+}
 cmd="${1:?see the header of this script}"; shift
 case "$cmd" in
   setup) git submodule update --init --depth 1 ;;
-  build) run build bash -c 'CC="ccache $CC" CXX="ccache $CXX" FC="ccache $FC" exec spin build --build-dir="'"$bdir"'" --setup-args=-Dblas=blas --setup-args=-Dlapack=lapack --setup-args=-Duse-g77-abi=true "$@"' _ "$@" ;;
-  test) cd "$idir"; PYTHONPATH="$(site)" PYTHONSAFEPATH=1 "$pixi" run --locked \
-          --manifest-path "$main/pixi.toml" -e test python -m pytest -c "$root/pytest.ini" \
-          --rootdir "$(site)" "$@" ;;
-  python) PYTHONPATH="$(site)" PYTHONSAFEPATH=1 run test python "$@" ;;
-  bench) PYTHONPATH="$(site):$root/tools/rattle" OMP_NUM_THREADS=1 run test \
-          taskset -c "${BENCH_CPU:-0}" python "$root/tools/rattle/bench.py" "$@" ;;
-  crate) cd subprojects/rattle_signal
-         export CARGO_TARGET_DIR="$root/$bdir/crate-target"
-         cargo fmt --all --check
-         cargo clippy --offline -p scipy-rattle --all-targets -- -D warnings
-         cargo test --offline --release -p scipy-rattle ;;
+  toolchain)
+    dir="$root/.rattle"
+    if [[ $# -gt 0 ]]; then
+      source="$(cd "$1" && pwd)"
+    elif [[ "$main" != "$root" && -e "$main/.rattle" ]]; then
+      source="$main/.rattle"
+    else
+      source=
+    fi
+    if [[ -n "$source" ]]; then
+      if [[ -e "$dir" && ! -L "$dir" ]]; then
+        echo "error: '$dir' is a checkout; move it away before linking another one" >&2
+        exit 1
+      fi
+      ln -sfn "$source" "$dir"
+      echo "Linked .rattle to $source"
+    elif [[ -L "$dir" ]]; then
+      echo "Using .rattle, a link to $(readlink "$dir")"
+    else
+      [[ -d "$dir/.git" ]] || git init --quiet "$dir"
+      git -C "$dir" fetch --quiet --depth 1 "$rattlecage_url" "$rattlecage_commit"
+      git -C "$dir" checkout --quiet --detach "$rattlecage_commit"
+      "$dir/start" toolchain
+    fi
+    if [[ -x "$dir/rattle/build/rattle" ]]; then
+      echo "The Rattle compiler is ready."
+    else
+      cat <<EOF
+Now build the compiler. It takes 4 to 6 hours on 12 cores and needs 32 GiB of memory:
+  (cd "$dir/antt" && rustup target add x86_64-unknown-linux-musl)
+  "$dir/rattle/bootstrap.sh"
+EOF
+    fi
+    ;;
+  build)
+    extra=()
+    for arg in "$@"; do
+      if [[ "$arg" == "--proved" ]]; then
+        need_toolchain
+        extra+=(--setup-args=-Drattle-proved=true)
+      else
+        extra+=("$arg")
+      fi
+    done
+    run build bash -c 'CC="ccache $CC" CXX="ccache $CXX" FC="ccache $FC" exec spin build --build-dir="'"$bdir"'" --setup-args=-Dblas=blas --setup-args=-Dlapack=lapack --setup-args=-Duse-g77-abi=true "$@"' _ "${extra[@]}"
+    ;;
+  prove)
+    need_toolchain
+    cd "$root/scipy/_rattle/rattle_signal/rattle_opt"
+    for var in CC CXX CPP FC; do
+      if [[ -n "${!var:-}" ]]; then
+        if unwrapped="$(unwrap_compiler "${!var}")"; then
+          export "$var=$unwrapped"
+        else
+          unset "$var"
+        fi
+      fi
+    done
+    bazel_args=(test --nobuild_tests_only)
+    cache="${RATTLE_BAZEL_DISK_CACHE:-$HOME/.cache/rattle-bazel-disk-cache}"
+    if [[ -n "$cache" && "$cache" != "off" && "$cache" != "none" ]]; then
+      bazel_args+=("--disk_cache=$cache")
+    fi
+    if [[ -n "${RATTLE_ROOT:-}" ]]; then
+      bazel_args+=(
+        "--override_module=rattle=${RATTLE_ROOT}/rattle"
+        "--override_module=rattle_dsp_proofs=${RATTLE_ROOT}/proofs"
+      )
+    fi
+    exec "${RATTLE_BAZEL:-bazel}" "${bazel_args[@]}" "$@" \
+      @rattle_dsp_proofs//dsp_core:dsp_core_test \
+      //base:rattle_signal_base_test \
+      //opt:rattle_signal_opt_test \
+      //:rattle_signal_bridge \
+      //:librattle_signal_rattle.so
+    ;;
+  test)
+    site_dir="$(site)"
+    cd "$idir"
+    PYTHONPATH="$site_dir" PYTHONSAFEPATH=1 "$pixi" run -q --locked \
+      --manifest-path "$main/pixi.toml" -e test python -m pytest -c "$root/pytest.ini" \
+      --rootdir "$site_dir" "$@"
+    ;;
+  python)
+    site_dir="$(site)"
+    PYTHONPATH="$site_dir" PYTHONSAFEPATH=1 run test python "$@"
+    ;;
+  bench)
+    site_dir="$(site)"
+    PYTHONPATH="$site_dir:$root/tools/rattle" OMP_NUM_THREADS=1 run test \
+      taskset -c "${BENCH_CPU:-0}" python "$root/tools/rattle/bench.py" "$@"
+    ;;
+  crate)
+    features=()
+    for arg in "$@"; do
+      case "$arg" in
+        --proved) need_toolchain; features=(--features rattle) ;;
+        *) echo "unknown crate option: $arg" >&2; exit 2 ;;
+      esac
+    done
+    cd scipy/_rattle/rattle_signal
+    export CARGO_TARGET_DIR="$root/$bdir/crate-target"
+    cargo fmt --all --check
+    cargo clippy --offline -p scipy-rattle "${features[@]}" --all-targets -- -D warnings
+    cargo test --offline --release -p scipy-rattle "${features[@]}"
+    ;;
   *) echo "unknown command: $cmd" >&2; exit 2 ;;
 esac

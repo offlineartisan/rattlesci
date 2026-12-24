@@ -49,6 +49,7 @@ from scipy import linalg
 from scipy.special import xlogy
 from scipy.spatial.distance import cdist, pdist, squareform
 from scipy._lib._array_api import xp_capabilities
+from . import _rattle_interpnd
 
 __all__ = ['Rbf']
 
@@ -288,5 +289,11 @@ class Rbf:
         else:
             shp = args[0].shape
         xa = np.asarray([a.flatten() for a in args], dtype=np.float64)
+        if self.norm == 'euclidean' and isinstance(self.function, str):
+            res = _rattle_interpnd.legacy_rbf_eval(
+                xa, self.xi, self.nodes, self.function, self.epsilon
+            )
+            if res is not None:
+                return res.reshape(shp)
         r = self._call_norm(xa, self.xi)
         return np.dot(self._function(r), self.nodes).reshape(shp)

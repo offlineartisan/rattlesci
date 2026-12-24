@@ -199,8 +199,3 @@ Name: packaging.version
 Files: scipy/_external/packaging_version/*
 License: BSD-3-Clause
   For details, see scipy/_external/src/LICENSE.BSD
-
-Name: rattle-signal
-Files: subprojects/rattle_signal/*
-License: BSD-3-Clause
-  For details, see subprojects/rattle_signal/LICENSE

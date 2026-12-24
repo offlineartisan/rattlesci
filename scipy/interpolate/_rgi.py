@@ -12,6 +12,7 @@ from scipy._external.array_api_compat import is_array_api_obj
 from ._interpnd import _ndim_coords_from_arrays
 from ._cubic import PchipInterpolator
 from ._rgi_cython import evaluate_linear_2d, find_indices
+from . import _rattle_interpnd
 from ._bsplines import make_interp_spline
 from ._fitpack2 import RectBivariateSpline
 from ._ndbspline import make_ndbspl
@@ -446,25 +447,29 @@ class RegularGridInterpolator:
         xi, xi_shape, ndim, nans, out_of_bounds = self._prepare_xi(xi)
 
         if method == "linear":
-            indices, norm_distances = self._find_indices(xi.T)
-            if (ndim == 2 and hasattr(self._values, 'dtype') and
-                    self._values.ndim == 2 and self._values.flags.writeable and
-                    self._values.dtype in (np.float64, np.complex128) and
-                    self._values.dtype.byteorder == '='):
-                # until cython supports const fused types, the fast path
-                # cannot support non-writeable values
-                # a fast path
-                out = np.empty(indices.shape[1], dtype=self._values.dtype)
-                result = evaluate_linear_2d(self._values,
-                                            indices,
-                                            norm_distances,
-                                            self._grid,
-                                            out)
-            else:
-                result = self._evaluate_linear(indices, norm_distances)
+            result = _rattle_interpnd.rgi_linear(self._grid, self._values, xi)
+            if result is None:
+                indices, norm_distances = self._find_indices(xi.T)
+                if (ndim == 2 and hasattr(self._values, 'dtype') and
+                        self._values.ndim == 2 and self._values.flags.writeable and
+                        self._values.dtype in (np.float64, np.complex128) and
+                        self._values.dtype.byteorder == '='):
+                    # until cython supports const fused types, the fast path
+                    # cannot support non-writeable values
+                    # a fast path
+                    out = np.empty(indices.shape[1], dtype=self._values.dtype)
+                    result = evaluate_linear_2d(self._values,
+                                                indices,
+                                                norm_distances,
+                                                self._grid,
+                                                out)
+                else:
+                    result = self._evaluate_linear(indices, norm_distances)
         elif method == "nearest":
-            indices, norm_distances = self._find_indices(xi.T)
-            result = self._evaluate_nearest(indices, norm_distances)
+            result = _rattle_interpnd.rgi_nearest(self._grid, self._values, xi)
+            if result is None:
+                indices, norm_distances = self._find_indices(xi.T)
+                result = self._evaluate_nearest(indices, norm_distances)
         elif method in self._SPLINE_METHODS:
             if is_method_changed:
                 self._validate_grid_dimensions(self._grid, method)

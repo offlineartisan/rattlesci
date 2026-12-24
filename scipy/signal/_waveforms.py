@@ -10,6 +10,7 @@ from numpy import asarray, zeros, pi, log, sqrt, \
 
 from scipy._lib._array_api import array_namespace, xp_promote
 import scipy._external.array_api_extra as xpx
+from scipy.signal import _rattle_design
 
 
 __all__ = ['sawtooth', 'square', 'gausspulse', 'chirp', 'sweep_poly',
@@ -57,6 +58,10 @@ def sawtooth(t, width=1.):
     """
     xp = array_namespace(t, width)
     t, w = xp_promote(t, width, broadcast=True, force_floating=True, xp=xp)
+    if np.ndim(width) == 0:
+        _res = _rattle_design.try_sawtooth(t, width)
+        if _res is not None:
+            return _res
     y = xp.zeros_like(t)
 
     # width must be between 0 and 1 inclusive
@@ -129,6 +134,10 @@ def square(t, duty=0.5):
     """
     xp = array_namespace(t, duty)
     t, w = xp_promote(t, duty, xp=xp, force_floating=True, broadcast=True)
+    if np.ndim(duty) == 0:
+        _res = _rattle_design.try_square(t, duty)
+        if _res is not None:
+            return _res
 
     y = xp.zeros_like(t)
 
@@ -232,6 +241,10 @@ def gausspulse(t, fc=1000, bw=0.5, bwr=-6, tpr=-60, retquad=False,
             return sqrt(-log(tref) / a)
         else:
             raise ValueError("If `t` is a string, it must be 'cutoff'")
+
+    _res = _rattle_design.try_gausspulse(t, fc, bw, bwr, retquad, retenv)
+    if _res is not None:
+        return _res
 
     yenv = exp(-a * t * t)
     yI = yenv * cos(2 * pi * fc * t)
@@ -412,6 +425,10 @@ def chirp(t, f0, t1, f1, method='linear', phi=0, vertex_zero=True, *,
     magnitude of the real-valued cosine function is only 1/2.
     """
     # 'phase' is computed in _chirp_phase, to make testing easier.
+    if isinstance(t, np.ndarray):
+        _res = _rattle_design.try_chirp(t, f0, t1, f1, method, phi, vertex_zero, complex)
+        if _res is not None:
+            return _res
     phase = _chirp_phase(t, f0, t1, f1, method, vertex_zero) + np.deg2rad(phi)
     return np.exp(1j*phase) if complex else np.cos(phase)
 
@@ -560,6 +577,10 @@ def sweep_poly(t, poly, phi=0):
 
     """
     # 'phase' is computed in _sweep_poly_phase, to make testing easier.
+    if isinstance(t, np.ndarray):
+        _res = _rattle_design.try_sweep_poly(t, poly, phi)
+        if _res is not None:
+            return _res
     phase = _sweep_poly_phase(t, poly)
     # Convert to radians.
     phi *= pi / 180

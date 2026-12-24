@@ -8,6 +8,7 @@ py3.install_sources([
     'idl.py',
     'mmio.py',
     'netcdf.py',
+    '_rattle_wavfile.py',
     'wavfile.py'
   ],
   subdir: 'scipy/io'

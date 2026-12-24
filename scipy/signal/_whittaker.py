@@ -4,6 +4,7 @@ from scipy._lib._util import _RichResult, _validate_int
 from scipy.linalg.lapack import get_lapack_funcs
 from scipy.optimize import minimize_scalar
 from scipy.special import binom
+from scipy.signal import _rattle_design
 
 
 def _solveh_banded(ab, b, calc_logdet=False):
@@ -329,6 +330,10 @@ def _solve_WH_banded(y, lamb, order=2, weights=None, calc_logdet=False, warn_use
             )
             info = 0
         else:
+            if not calc_logdet:
+                _rx = _rattle_design.try_whittaker_henderson(y, lamb, order, None)
+                if _rx is not None:
+                    return _rx, 0.0
             ab[0, :] += 1.0  # This corresponds to np.eye(n).
             x, logdet, info = _solveh_banded(ab, y, calc_logdet=calc_logdet)
     else:
@@ -339,6 +344,10 @@ def _solve_WH_banded(y, lamb, order=2, weights=None, calc_logdet=False, warn_use
             )
             info = 0
         else:
+            if not calc_logdet:
+                _rx = _rattle_design.try_whittaker_henderson(y, lamb, order, weights)
+                if _rx is not None:
+                    return _rx, 0.0
             ab[0, :] += weights
             x, logdet, info = _solveh_banded(ab, weights * y, calc_logdet=calc_logdet)
 

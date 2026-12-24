@@ -1,6 +1,6 @@
 # `interp1d` coverage
 
-One row per 1-D public item re-exported from `subprojects/rattle_signal/src/lib.rs` (excluding
+One row per 1-D public item re-exported from `scipy/_rattle/rattle_signal/src/lib.rs` (excluding
 2-D/N-D items owned by `interpnd`).
 
 | Crate item | Route | Default | Notes |

@@ -25,6 +25,22 @@ from ._filter_design import cheby1, _validate_sos, zpk2sos
 from ._fir_filter_design import firwin
 from ._rattle_sosfilt import _sosfilt
 from ._rattle_sigfilt import _linear_filter, _try_sosfiltfilt
+from ._rattle_sigconv import (
+    _try_convolve2d,
+    _try_convolve_1d,
+    _try_deconvolve,
+    _try_detrend,
+    _try_envelope,
+    _try_fftconvolve,
+    _try_filtfilt,
+    _try_hilbert,
+    _try_hilbert2,
+    _try_medfilt_1d,
+    _try_medfilt2d,
+    _try_oaconvolve,
+    _try_resample,
+    _try_wiener,
+)
 
 from scipy._lib._array_api import (
     array_namespace, is_torch, is_numpy, xp_copy, xp_size, xp_default_dtype,
@@ -255,9 +271,17 @@ def correlate(in1, in2, mode='full', method='auto'):
 
     # this either calls fftconvolve or this function with method=='direct'
     if method in ('fft', 'auto'):
+        if is_numpy(xp) and in1.ndim == 1:
+            res = _try_convolve_1d(in1, in2, mode, method, False)
+            if res is not None:
+                return res
         return convolve(in1, _reverse_and_conj(in2, xp), mode, method)
 
     elif method == 'direct':
+        if is_numpy(xp) and in1.ndim == 1:
+            res = _try_convolve_1d(in1, in2, mode, method, False)
+            if res is not None:
+                return res
         # fastpath to faster numpy.correlate for 1d inputs when possible
         if _np_conv_ok(in1, in2, mode, xp):
             a_in1 = np.asarray(in1)
@@ -701,6 +725,11 @@ def fftconvolve(in1, in2, mode="full", axes=None):
     elif xp_size(in1) == 0 or xp_size(in2) == 0:  # empty arrays
         return xp.asarray([])
 
+    if is_numpy(xp):
+        res = _try_fftconvolve(in1, in2, mode, axes)
+        if res is not None:
+            return res
+
     in1, in2, axes = _init_freq_conv_axes(in1, in2, mode, axes,
                                           sorted_axes=False)
 
@@ -949,6 +978,11 @@ def oaconvolve(in1, in2, mode="full", axes=None):
         return xp.asarray([])
     elif in1.shape == in2.shape:  # Equivalent to fftconvolve
         return fftconvolve(in1, in2, mode=mode, axes=axes)
+
+    if is_numpy(xp):
+        res = _try_oaconvolve(in1, in2, mode, axes)
+        if res is not None:
+            return res
 
     in1, in2, axes = _init_freq_conv_axes(in1, in2, mode, axes,
                                           sorted_axes=True)
@@ -1508,6 +1542,11 @@ def convolve(in1, in2, mode='full', method='auto'):
         raise ValueError("volume and kernel should have the same "
                          "dimensionality")
 
+    if is_numpy(xp) and volume.ndim == 1:
+        res = _try_convolve_1d(volume, kernel, mode, method, True)
+        if res is not None:
+            return res
+
     if _inputs_swap_needed(mode, volume.shape, kernel.shape):
         # Convolution is commutative; order doesn't have any effect on output
         volume, kernel = kernel, volume
@@ -1671,6 +1710,11 @@ def medfilt(volume, kernel_size=None):
                       'zero-padded.',
                       stacklevel=2)
 
+    if is_numpy(xp) and volume.ndim == 1:
+        res = _try_medfilt_1d(volume, kernel_size)
+        if res is not None:
+            return res
+
     size = math.prod(kernel_size)
     result = ndimage.rank_filter(volume, size // 2, size=kernel_size,
                                  mode='constant')
@@ -1735,6 +1779,11 @@ def wiener(im, mysize=None, noise=None):
     mysize_arr = xp.asarray(mysize)
     if mysize_arr.shape == ():
         mysize = [mysize] * im.ndim
+
+    if is_numpy(xp):
+        res = _try_wiener(im, mysize, noise)
+        if res is not None:
+            return res
 
     # Estimate the local mean
     size = math.prod(mysize)
@@ -1847,6 +1896,9 @@ def convolve2d(in1, in2, mode='full', boundary='fill', fillvalue=0):
 
     val = _valfrommode(mode)
     bval = _bvalfromboundary(boundary)
+    res = _try_convolve2d(in1, in2, mode, boundary, fillvalue, True)
+    if res is not None:
+        return xp.asarray(res)
     out = _sigtools._convolve2d(in1, in2, 1, val, bval, fillvalue)
     return xp.asarray(out)
 
@@ -1946,7 +1998,11 @@ def correlate2d(in1, in2, mode='full', boundary='fill', fillvalue=0):
 
     val = _valfrommode(mode)
     bval = _bvalfromboundary(boundary)
-    out = _sigtools._convolve2d(in1, in2.conj(), 0, val, bval, fillvalue)
+    res = _try_convolve2d(in1, in2, mode, boundary, fillvalue, False)
+    if res is not None:
+        out = res
+    else:
+        out = _sigtools._convolve2d(in1, in2.conj(), 0, val, bval, fillvalue)
 
     if swapped_inputs:
         out = out[::-1, ::-1]
@@ -2061,6 +2117,9 @@ def medfilt2d(input, kernel_size=3):
         if (size % 2) != 1:
             raise ValueError("Each element of kernel_size should be odd.")
 
+    res = _try_medfilt2d(image, kernel_size)
+    if res is not None:
+        return xp.asarray(res)
     result_np = _sigtools._medfilt2d(image, kernel_size)
     return xp.asarray(result_np)
 
@@ -2425,6 +2484,10 @@ def deconvolve(signal, divisor):
         quot = []
         rem = num
     else:
+        if is_numpy(xp):
+            res = _try_deconvolve(num, den)
+            if res is not None:
+                return res
         input = xp.zeros(N - D + 1, dtype=xp.float64)
         input = xpx.at(input)[0].set(1)
         quot = lfilter(num, den, input)
@@ -2540,6 +2603,11 @@ def hilbert(x, N=None, axis=-1):
         N = x.shape[axis]
     if N <= 0:
         raise ValueError("N must be positive.")
+
+    if is_numpy(xp):
+        res = _try_hilbert(x, N if N != x.shape[axis] else None, axis)
+        if res is not None:
+            return res
 
     Xf = sp_fft.fft(x, N, axis=axis)
     Xf = xp.moveaxis(Xf, axis, -1)
@@ -2720,6 +2788,12 @@ def hilbert2(x, N=None, axes=(-2, -1)):
     elif len(N) != 2 or np.any(np.asarray(N) <= 0):
         raise ValueError("When given as a tuple, N must hold exactly "
                          "two positive integers")
+
+    if is_numpy(xp):
+        n_opt = None if N == (x.shape[axes[0]], x.shape[axes[1]]) else N
+        res = _try_hilbert2(x, n_opt, axes)
+        if res is not None:
+            return res
 
     Xf = sp_fft.fft2(x, N, axes=axes)
     Xf = xp.moveaxis(Xf, axes, (-2, -1))
@@ -2970,6 +3044,11 @@ def envelope(z, bp_in: tuple[int | None, int | None] = (1, None), *,
     if not (-n//2 <= bp.start < bp.stop <= (n+1)//2):
         raise ValueError("`-n//2 <= bp_in[0] < bp_in[1] <= (n+1)//2` does not hold " +
                          f"for n={z.shape[axis]=} and {bp_in=}!")
+
+    if is_numpy(xp):
+        res = _try_envelope(z, bp_in, n_out, squared, residual, axis)
+        if res is not None:
+            return res
 
     # moving active axis to end allows to use `...` for indexing:
     z = xp.moveaxis(z, axis, -1)
@@ -3828,6 +3907,10 @@ def resample(x, num, t=None, axis=0, window=None, domain='time'):
 
     xp = array_namespace(x, t)
     x = xp.asarray(x)
+    if is_numpy(xp):
+        res = _try_resample(x, num, t, axis, window, domain)
+        if res is not None:
+            return res
     if x.ndim > 1:  # moving active axis to end allows to use `...` in indexing:
         x = xp.moveaxis(x, axis, -1)
     n_x = x.shape[-1]  # number of samples along the time/frequency axis
@@ -4283,6 +4366,9 @@ def detrend(data: np.ndarray, axis: int = -1,
     xp = array_namespace(data, bp)
 
     data = np.asarray(data)
+    res = _try_detrend(data, axis, type, bp, overwrite_data)
+    if res is not None:
+        return xp.asarray(res)
     dtype = data.dtype.char
     if dtype not in 'dfDF':
         dtype = 'd'
@@ -4891,11 +4977,13 @@ def filtfilt(b, a, x, axis=-1, padtype='odd', padlen=None, method='pad',
         return xp.asarray(y)
 
     # method == "pad"
-    edge, ext = _validate_pad(padtype, padlen, x, axis,
-                              ntaps=max(len(a), len(b)))
-
     # Get the steady state of the filter's step response.
     zi = lfilter_zi(b, a)
+    res = _try_filtfilt(b, a, zi, x, axis, padtype, padlen)
+    if res is not None:
+        return xp.asarray(res)
+    edge, ext = _validate_pad(padtype, padlen, x, axis,
+                              ntaps=max(len(a), len(b)))
 
     # Reshape zi and create x0 so that zi*x0 broadcasts
     # to the correct value for the 'zi' keyword argument

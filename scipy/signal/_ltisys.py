@@ -32,6 +32,7 @@ from ._filter_design import (tf2zpk, zpk2tf, normalize, freqs, freqz, freqs_zpk,
                             freqz_zpk)
 from ._lti_conversion import (tf2ss, abcd_normalize, ss2tf, zpk2ss, ss2zpk,
                               cont2discrete)
+from scipy.signal import _rattle_design
 
 import numpy as np
 from numpy import (real, atleast_1d, squeeze, asarray, zeros,
@@ -2216,6 +2217,10 @@ def lsim(system, U, T, X0=None, interp=True):
     if no_input:
         # Zero input: just use matrix exponential
         # take transpose because state is a row vector
+        _rx0 = None if X0 is None else np.asarray(X0)
+        _rx = _rattle_design.try_lsim(A, B, C, D, None, T, _rx0)
+        if _rx is not None:
+            return T, squeeze(_rx[0]), squeeze(_rx[1])
         expAT_dt = linalg.expm(A.T * dt)
         for i in range(1, n_steps):
             xout[i] = xout[i-1] @ expAT_dt
@@ -2252,6 +2257,10 @@ def lsim(system, U, T, X0=None, interp=True):
         for i in range(1, n_steps):
             xout[i] = xout[i-1] @ Ad + U[i-1] @ Bd
     else:
+        _rx0 = None if X0 is None else np.asarray(X0)
+        _rx = _rattle_design.try_lsim(A, B, C, D, U, T, _rx0)
+        if _rx is not None:
+            return T, squeeze(_rx[0]), squeeze(_rx[1])
         # Linear interpolation between steps
         # Algorithm: to integrate from time 0 to time dt, with linear
         # interpolation between inputs u(0) = u0 and u(dt) = u1, we solve
@@ -3435,6 +3444,14 @@ def dlsim(system, u, t=None, x0=None):
     # Pre-interpolate inputs into the desired time steps
     if t is None:
         u_dt = u
+        _rx0 = None if x0 is None else np.asarray(x0)
+        _res = _rattle_design.try_dlsim(system.A, system.B, system.C, system.D, u_dt, _rx0)
+        if _res is not None:
+            yout, xout = _res
+            if is_ss_input:
+                return tout, yout, xout
+            else:
+                return tout, yout
     else:
         if len(u.shape) == 1:
             u = u[:, np.newaxis]

@@ -6,6 +6,7 @@
 import numpy as np
 
 from ._max_len_seq_inner import _max_len_seq_inner
+from ._rattle_sigconv import _try_max_len_seq_inner
 
 __all__ = ['max_len_seq']
 
@@ -135,5 +136,8 @@ def max_len_seq(nbits, state=None, length=None, taps=None):
         raise ValueError('state must not be all zeros')
 
     seq = np.empty(length, dtype=np.int8, order='c')
+    res = _try_max_len_seq_inner(taps, state, nbits, length, seq)
+    if res is not None:
+        return seq, res
     state = _max_len_seq_inner(taps, state, nbits, length, seq)
     return seq, state

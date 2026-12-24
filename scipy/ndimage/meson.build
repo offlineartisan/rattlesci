@@ -66,6 +66,7 @@ python_sources = [
   '_ni_docstrings.py',
   '_ni_support.py',
   '_rattle_ndfilters.py',
+  '_rattle_ndgeom.py',
   'filters.py',
   'fourier.py',
   'interpolation.py',

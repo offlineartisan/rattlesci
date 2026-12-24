@@ -1,0 +1,24 @@
+-- Re-export exact Regime B (0 ULP) specs from `rattle_signal_base` and `dsp_core`.
+
+pub from Rattle.rattle_signal_base.specs use
+    bfly_step64,
+    biquad_df2t_32, biquad_df2t_64, biquad_df2t_ma32, biquad_df2t_ma64,
+    clane_f32, clane_f64, cmul64, corr1d_sym_acc64,
+    fir_acc32, fir_acc64,
+    frame_ch, horner_cubic64, lane_f32, lane_f64,
+    lfilt_ch_run32, lfilt_ch_run64, lfilt_ch_sample32, lfilt_ch_sample64,
+    lfilt_run32, lfilt_run64, lfilt_sample32, lfilt_sample64,
+    radix4_group_elem64, radix4_notwiddle64, radix8_group_elem64, radix8_notwiddle64,
+    sos_ch_run32, sos_ch_run64, sos_ch_sample32, sos_ch_sample64,
+    sos_run32, sos_run64, sos_sample32, sos_sample64,
+    sos2_ch_run32, sos2_ch_run64, sos2_ch_sample32, sos2_ch_sample64,
+    sos2_run32, sos2_run64, sos2_sample32, sos2_sample64, sos2_step32, sos2_step64,
+    sos4_run32, sos4_run64, sos4_sample32, sos4_sample64, sos4_step32, sos4_step64,
+    spline_anticausal64, spline_anticausal_ch64, spline_causal64, spline_causal_ch64,
+    fourier_shift_row_elem64, horner_cubic_const64, sym_pair_mac64, uniform_col_step64,
+    conj_cmul64, csd_accum64, ls_accum_ch64, psd_accum64, window_mul64, window_sub_mul64,
+    radix3_group_elem64, radix3_notwiddle64, radix5_group_elem64, radix5_notwiddle64,
+    add_slice64, corr1d_antisym_acc64, gradmag_sq_accum64, horner_complex_step64,
+    scale_complex_real64, sub_slice64,
+    radix7_group_elem64, radix7_notwiddle64, window_accum64, poly_root_mul_step64,
+    min_slice64, max_slice64, lerp64, trilinear64, sqdist_accum64

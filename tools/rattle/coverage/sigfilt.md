@@ -2,8 +2,8 @@
 
 | Crate item | Route | Notes |
 |---|---|---|
-| `sosfilt_f64`, `sosfilt_f32` | `signal.sosfilt` | `default=False` on pure-Rust backend (64: 0.97x, 65536: 1.05x, 8x65536: 0.88x); real native `f32`/`f64`, non-empty |
-| `lfilter_f64`, `lfilter_f32` | `signal.lfilter` | `default=True` (auto-gated to biquad `max(len(b), len(a)) == 3` and `x.size >= 1024`: 1.16x-8.36x; `all` serves all orders & strided/broadcast `zi`, real native `f32`/`f64`, `len >= 2`, `a[0] != 0`) |
+| `sosfilt_f64`, `sosfilt_f32` | `signal.sosfilt` | `default=True` (auto-gated to full banks, `channels >= 4` in `f64` or `>= 8` in `f32` with `n_samples >= 64`: 1.05x-6.08x; or `n_samples >= 1024` with at most 8 sections in `f64`, 3 in `f32`, 4 in `f32` with the proved kernels: 1.00x-1.76x on the pure-Rust build. Longer single-channel cascades run at 0.94x-0.96x and are served only in `all`); real native `f32`/`f64`, non-empty |
+| `lfilter_f64`, `lfilter_f32` | `signal.lfilter` | `default=True` (auto-gated to orders 1-10 and `x.size >= 1024`: 0.99x or better, up to 8.2x for `f32` biquad banks; strided lines are filtered in blocks of 2048 samples, biquad column of 8640000x2: 1.74x; `all` serves all orders & strided/broadcast `zi`, real native `f32`/`f64`, `len >= 2`, `a[0] != 0`) |
 | `lfilter_zi`, `lfilter_zi_biquad` | — | Skipped: runs once at filter setup; also `lfilter_zi_biquad` differs by ~1e-14 vs SciPy's recurrence on steep Butterworth sections (e.g., `butter(8, 0.125)` section 2) |
 | `sosfilt_zi` | — | Skipped: runs once at filter setup; calls `lfilter_zi_biquad` (see above) |
 | `lfiltic_f64` | — | Skipped: tiny one-shot state setup call (few NumPy ops) |

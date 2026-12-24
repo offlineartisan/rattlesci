@@ -5,6 +5,7 @@ from scipy.signal import _rattle_sigfilt
 
 rng = np.random.default_rng(0)
 sos = signal.butter(8, 0.2, output="sos")
+sos10 = signal.butter(10, 0.2, output="sos")
 x1 = rng.standard_normal(65536)
 x8 = rng.standard_normal((8, 65536))
 tiny = rng.standard_normal(64)
@@ -17,6 +18,7 @@ x8_32 = x8.astype(np.float32)
 
 h31 = rng.standard_normal(31)
 h31_32 = h31.astype(np.float32)
+stereo = rng.standard_normal((4_000_000, 2))
 xu1 = rng.standard_normal(8192)
 xu8 = rng.standard_normal((8, 4096))
 xu8_32 = xu8.astype(np.float32)
@@ -45,12 +47,17 @@ CASES = [
     ("signal.sosfilt", "8th order, 65536", lambda: signal.sosfilt(sos, x1)),
     ("signal.sosfilt", "8th order, 8 x 65536", lambda: signal.sosfilt(sos, x8)),
 
+    ("signal.sosfilt", "10th order, 65536", lambda: signal.sosfilt(sos10, x1)),
+    ("signal.sosfilt", "8th order f32, 65536", lambda: signal.sosfilt(sos.astype("f"), x1_32)),
+    ("signal.sosfilt", "8th order f32, 8 x 65536", lambda: signal.sosfilt(sos.astype("f"), x8_32)),
+
     ("signal.lfilter", "biquad f64, 64", lambda: signal.lfilter(b2, a2, tiny)),
     ("signal.lfilter", "biquad f64, 65536", lambda: signal.lfilter(b2, a2, x1)),
     ("signal.lfilter", "biquad f64, 8 x 65536", lambda: signal.lfilter(b2, a2, x8)),
     ("signal.lfilter", "biquad f32, 8 x 65536", lambda: signal.lfilter(b2_32, a2_32, x8_32)),
     ("signal.lfilter", "6th order f64, 65536", lambda: signal.lfilter(b6, a6, x1)),
     ("signal.lfilter", "6th order f64, 8 x 65536", lambda: signal.lfilter(b6, a6, x8)),
+    ("signal.lfilter", "biquad f64, column of 4e6 x 2", lambda: signal.lfilter(b2, a2, stereo[:, 0])),
 
     ("signal.upfirdn", "h=31 2/3 f64, 64", lambda: signal.upfirdn(h31, tiny, 2, 3)),
     ("signal.upfirdn", "h=31 2/3 f64, 8192", lambda: signal.upfirdn(h31, xu1, 2, 3)),

@@ -11,6 +11,7 @@ from scipy._external.array_api_compat import numpy as np_compat
 from scipy._lib._array_api import array_namespace, xp_device
 from scipy._lib._array_api import xp_capabilities
 from scipy._external import array_api_extra as xpx
+from scipy.signal.windows import _rattle_windows
 
 __all__ = ['boxcar', 'triang', 'parzen', 'bohman', 'blackman', 'nuttall',
            'blackmanharris', 'flattop', 'bartlett', 'barthann',
@@ -145,6 +146,10 @@ def general_cosine(M, a, sym=True):
     xp = array_namespace(a)
     a = xp.asarray(a)
     device = xp_device(a)
+    if xp is np_compat:
+        _res = _rattle_windows.try_general_cosine(M, a, sym)
+        if _res is not None:
+            return _res
     return _general_cosine_impl(M, a, xp, device, sym=sym)
 
 
@@ -262,6 +267,10 @@ def triang(M, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(7, M, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     n = xp.arange(1, (M + 1) // 2 + 1, dtype=xp.float64, device=device)
@@ -331,6 +340,10 @@ def parzen(M, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(8, M, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     n = xp.arange(-(M - 1) / 2.0, (M - 1) / 2.0 + 0.5, 1.0,
@@ -393,6 +406,10 @@ def bohman(M, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(9, M, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     fac = abs(xp.linspace(-1, 1, M, dtype=xp.float64, device=device)[1:-1])
@@ -489,6 +506,10 @@ def blackman(M, sym=True, *, xp=None, device=None):
     """
     # Docstring adapted from NumPy's blackman function
     xp = _namespace(xp)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(2, M, sym)
+        if _res is not None:
+            return _res
     a = xp.asarray([0.42, 0.50, 0.08], dtype=xp.float64, device=device)
     device = xp_device(a)
     return _general_cosine_impl(M, a, xp, device, sym=sym)
@@ -554,6 +575,10 @@ def nuttall(M, sym=True, *, xp=None, device=None):
 
     """
     xp = _namespace(xp)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(5, M, sym)
+        if _res is not None:
+            return _res
     a = xp.asarray(
         [0.3635819, 0.4891775, 0.1365995, 0.0106411], dtype=xp.float64, device=device
     )
@@ -609,6 +634,10 @@ def blackmanharris(M, sym=True, *, xp=None, device=None):
 
     """
     xp = _namespace(xp)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(3, M, sym)
+        if _res is not None:
+            return _res
     a = xp.asarray(
         [0.35875, 0.48829, 0.14128, 0.01168], dtype=xp.float64, device=device
     )
@@ -678,6 +707,10 @@ def flattop(M, sym=True, *, xp=None, device=None):
 
     """
     xp = _namespace(xp)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(4, M, sym)
+        if _res is not None:
+            return _res
     a = xp.asarray(
         [0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368],
         dtype=xp.float64, device=device
@@ -780,6 +813,10 @@ def bartlett(M, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(6, M, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     n = xp.arange(0, M, dtype=xp.float64, device=device)
@@ -873,6 +910,10 @@ def hann(M, sym=True, *, xp=None, device=None):
 
     """
     # Docstring adapted from NumPy's hanning function
+    if _namespace(xp) is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(0, M, sym)
+        if _res is not None:
+            return _res
     return general_hamming(M, 0.5, sym, xp=xp, device=device)
 
 
@@ -941,6 +982,11 @@ def tukey(M, alpha=0.5, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_tukey(M, alpha, sym)
+        if _res is not None:
+            return _res
 
     if alpha <= 0:
         return xp.ones(M, dtype=xp.float64, device=device)
@@ -1015,6 +1061,10 @@ def barthann(M, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(10, M, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     n = xp.arange(0, M, dtype=xp.float64, device=device)
@@ -1113,6 +1163,10 @@ def general_hamming(M, alpha, sym=True, *, xp=None, device=None):
 
     """
     xp = _namespace(xp)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_general_hamming(M, alpha, sym)
+        if _res is not None:
+            return _res
     a = xp.asarray([alpha, 1. - alpha], dtype=xp.float64, device=device)
     device = xp_device(a)
     return _general_cosine_impl(M, a, xp, device, sym=sym)
@@ -1196,6 +1250,10 @@ def hamming(M, sym=True, *, xp=None, device=None):
 
     """
     # Docstring adapted from NumPy's hamming function
+    if _namespace(xp) is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(1, M, sym)
+        if _res is not None:
+            return _res
     return general_hamming(M, 0.54, sym, xp=xp, device=device)
 
 
@@ -1312,6 +1370,10 @@ def kaiser(M, beta, sym=True, *, xp=None, device=None):
     # Docstring adapted from NumPy's kaiser function
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_kaiser(M, beta, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     n = xp.arange(0, M, dtype=xp.float64, device=device)
@@ -1405,6 +1467,11 @@ def kaiser_bessel_derived(M, beta, *, sym=True, xp=None, device=None):
             "of points"
         )
 
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_kaiser_bessel_derived(M, beta, sym)
+        if _res is not None:
+            return _res
+
     kaiser_window = kaiser(M // 2 + 1, beta, xp=xp, device=device)
     csum = xp.cumulative_sum(kaiser_window)
     half_window = xp.sqrt(csum[:-1] / csum[-1])
@@ -1471,6 +1538,10 @@ def gaussian(M, std, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_gaussian(M, std, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     n = xp.arange(0, M, dtype=xp.float64, device=device) - (M - 1.0) / 2.0
@@ -1547,6 +1618,10 @@ def general_gaussian(M, p, sig, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_general_gaussian(M, p, sig, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     n = xp.arange(0, M, dtype=xp.float64, device=device) - (M - 1.0) / 2.0
@@ -1657,6 +1732,10 @@ def chebwin(M, at, sym=True, *, xp=None, device=None):
                       stacklevel=2)
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_chebwin(M, at, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     # compute the parameter beta
@@ -1747,6 +1826,10 @@ def cosine(M, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(11, M, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     w = xp.sin(xp.pi / M * (xp.arange(M, dtype=xp.float64, device=device) + .5))
@@ -1836,6 +1919,10 @@ def exponential(M, center=None, tau=1., sym=True, *, xp=None, device=None):
         raise ValueError("If sym==True, center must be None.")
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_exponential(M, center, tau, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     if center is None:
@@ -1933,6 +2020,10 @@ def taylor(M, nbar=4, sll=30, norm=True, sym=True, *, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_taylor(M, nbar, sll, norm, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     # Original text uses a negative sidelobe level parameter and then negates
@@ -2159,6 +2250,10 @@ def dpss(M, NW, Kmax=None, sym=True, norm=None, return_ratios=False,
         raise ValueError('NW must be less than M/2.')
     if NW <= 0:
         raise ValueError('NW must be positive')
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_dpss(M, NW, Kmax, sym, norm, return_ratios, singleton)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
     W = float(NW) / M
     nidx = xp.arange(M, dtype=xp.float64, device=device)
@@ -2322,6 +2417,10 @@ def lanczos(M, *, sym=True, xp=None, device=None):
 
     if _len_guards(M):
         return xp.ones(M, dtype=xp.float64, device=device)
+    if xp is np_compat and device is None:
+        _res = _rattle_windows.try_no_arg(12, M, sym)
+        if _res is not None:
+            return _res
     M, needs_trunc = _extend(M, sym)
 
     # To make sure that the window is symmetric, we concatenate the right hand

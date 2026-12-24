@@ -5,6 +5,7 @@ import scipy._external.array_api_extra as xpx
 
 from scipy.ndimage import convolve1d  # type: ignore[attr-defined]
 from scipy.signal import _polyutils as _pu
+from scipy.signal import _rattle_design
 from ._arraytools import axis_slice
 
 
@@ -370,15 +371,22 @@ def savgol_filter(x, window_length, polyorder, deriv=0, delta=1.0,
     if x.dtype != xp.float64 and x.dtype != xp.float32:
         x = xp.astype(x, xp.float64)
 
-    coeffs = savgol_coeffs(
-        window_length, polyorder, deriv=deriv, delta=delta, xp=xp, device=xp_device(x)
-    )
-
     if mode == "interp":
         if window_length > x.shape[axis]:
             raise ValueError("If mode is 'interp', window_length must be less "
                              "than or equal to the size of x.")
 
+    _res = _rattle_design.try_savgol_filter(
+        x, window_length, polyorder, deriv, delta, axis, mode, cval
+    )
+    if _res is not None:
+        return _res
+
+    coeffs = savgol_coeffs(
+        window_length, polyorder, deriv=deriv, delta=delta, xp=xp, device=xp_device(x)
+    )
+
+    if mode == "interp":
         # Do not pad. Instead, for the elements within `window_length // 2`
         # of the ends of the sequence, use the polynomial that is fitted to
         # the last `window_length` elements.

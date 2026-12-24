@@ -7,6 +7,7 @@ from math import prod
 from types import GenericAlias
 
 from . import _dierckx  # type: ignore[attr-defined]
+from . import _rattle_interpnd
 
 import scipy.sparse.linalg as ssl
 from scipy.sparse import csr_array
@@ -198,7 +199,7 @@ class NdBSpline:
                                   for s in c1.strides], dtype=np.int64)
 
         num_c_tr = c1.shape[-1]  # # of trailing coefficients
-        out = _dierckx.evaluate_ndbspline(xi,
+        out = _rattle_interpnd.evaluate_ndbspline(xi,
                                  self._t,
                                  self._len_t,
                                  self._k,

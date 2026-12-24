@@ -38,6 +38,7 @@ from scipy._external import array_api_extra as xpx
 from scipy import special
 from . import _ni_support
 from . import _nd_image
+from . import _rattle_ndgeom
 from ._ni_docstrings import docfiller
 
 
@@ -130,7 +131,8 @@ def spline_filter1d(input, order=3, axis=-1, output=np.float64,
     else:
         mode = _ni_support._extend_mode_to_code(mode)
         axis = normalize_axis_index(axis, input.ndim)
-        _nd_image.spline_filter1d(input, order, axis, output, mode)
+        if not _rattle_ndgeom._try_spline_filter1d(input, order, axis, output, mode):
+            _nd_image.spline_filter1d(input, order, axis, output, mode)
     return output
 
 @docfiller
@@ -201,9 +203,10 @@ def spline_filter(input, order=3, output=np.float64, mode='mirror'):
         spline_filter(input.imag, order, output.imag, mode)
         return output
     if order not in [0, 1] and input.ndim > 0:
-        for axis in range(input.ndim):
-            spline_filter1d(input, order, axis, output=output, mode=mode)
-            input = output
+        if not _rattle_ndgeom._try_spline_filter_nd(input, order, output, mode):
+            for axis in range(input.ndim):
+                spline_filter1d(input, order, axis, output=output, mode=mode)
+                input = output
     else:
         output[...] = input[...]
     return output
@@ -464,6 +467,9 @@ def map_coordinates(input, coordinates, output=None, order=3,
         map_coordinates(input.imag, coordinates, output=output.imag,
                         cval=np.imag(cval), **kwargs)
         return output
+    if _rattle_ndgeom._try_map_coordinates(input, coordinates, output, order,
+                                           mode, cval, prefilter):
+        return output
     if prefilter and order > 1:
         padded, npad = _prepad_for_spline_filter(input, mode, cval)
         filtered = spline_filter(padded, order, output=np.float64, mode=mode)
@@ -611,12 +617,7 @@ def affine_transform(input, matrix, offset=0.0, output_shape=None,
         affine_transform(input.imag, matrix, output=output.imag,
                          cval=np.imag(cval), **kwargs)
         return output
-    if prefilter and order > 1:
-        padded, npad = _prepad_for_spline_filter(input, mode, cval)
-        filtered = spline_filter(padded, order, output=np.float64, mode=mode)
-    else:
-        npad = 0
-        filtered = input
+    mode_str = mode
     mode = _ni_support._extend_mode_to_code(mode)
     matrix = np.asarray(matrix, dtype=np.float64)
     if matrix.ndim not in [1, 2] or matrix.shape[0] < 1:
@@ -645,6 +646,16 @@ def affine_transform(input, matrix, offset=0.0, output_shape=None,
         raise RuntimeError('no proper offset provided')
     if not offset.flags.contiguous:
         offset = offset.copy()
+    if (matrix.ndim == 2 and matrix.shape == (2, 2)
+            and _rattle_ndgeom._try_affine_transform(
+                input, matrix, offset, output, order, mode_str, cval, prefilter)):
+        return output
+    if prefilter and order > 1:
+        padded, npad = _prepad_for_spline_filter(input, mode_str, cval)
+        filtered = spline_filter(padded, order, output=np.float64, mode=mode_str)
+    else:
+        npad = 0
+        filtered = input
     if matrix.ndim == 1:
         _nd_image.zoom_shift(filtered, matrix, offset/matrix, output, order,
                              mode, cval, npad, False)
@@ -743,14 +754,18 @@ def shift(input, shift, output=None, order=3, mode='constant', cval=0.0,
         _shift(input.real, shift, output=output.real, cval=np.real(cval), **kwargs)
         _shift(input.imag, shift, output=output.imag, cval=np.imag(cval), **kwargs)
         return output
+    mode_str = mode
+    mode = _ni_support._extend_mode_to_code(mode)
+    shift = _ni_support._normalize_sequence(shift, input.ndim)
+    if _rattle_ndgeom._try_shift(input, shift, output, order, mode_str, cval,
+                                 prefilter):
+        return output
     if prefilter and order > 1:
-        padded, npad = _prepad_for_spline_filter(input, mode, cval)
-        filtered = spline_filter(padded, order, output=np.float64, mode=mode)
+        padded, npad = _prepad_for_spline_filter(input, mode_str, cval)
+        filtered = spline_filter(padded, order, output=np.float64, mode=mode_str)
     else:
         npad = 0
         filtered = input
-    mode = _ni_support._extend_mode_to_code(mode)
-    shift = _ni_support._normalize_sequence(shift, input.ndim)
     shift = [-ii for ii in shift]
     shift = np.asarray(shift, dtype=np.float64)
     if not shift.flags.contiguous:
@@ -855,6 +870,9 @@ def zoom(input, zoom, output=None, order=3, mode='constant', cval=0.0,
         kwargs = dict(order=order, mode=mode, prefilter=prefilter)
         _zoom(input.real, zoom, output=output.real, cval=np.real(cval), **kwargs)
         _zoom(input.imag, zoom, output=output.imag, cval=np.imag(cval), **kwargs)
+        return output
+    if _rattle_ndgeom._try_zoom(input, zoom, output, order, mode, cval,
+                                prefilter, grid_mode):
         return output
     if prefilter and order > 1:
         padded, npad = _prepad_for_spline_filter(input, mode, cval)
@@ -1013,8 +1031,10 @@ def rotate(input, angle, axes=(1, 0), reshape=True, output=None, order=3,
                                      complex_output=complex_output)
 
     if ndim <= 2:
-        affine_transform(input_arr, rot_matrix, offset, output_shape, output,
-                         order, mode, cval, prefilter)
+        if not _rattle_ndgeom._try_rotate(input_arr, angle, axes, reshape,
+                                          output, order, mode, cval, prefilter):
+            affine_transform(input_arr, rot_matrix, offset, output_shape, output,
+                             order, mode, cval, prefilter)
     else:
         # If ndim > 2, the rotation is applied over all the planes
         # parallel to axes

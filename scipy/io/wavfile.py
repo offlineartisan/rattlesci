@@ -15,6 +15,7 @@ import numpy as np
 import struct
 import warnings
 from enum import IntEnum
+from scipy.io import _rattle_wavfile
 
 
 __all__ = [
@@ -718,6 +719,9 @@ def read(filename, mmap=False):
         fid = filename
         mmap = False
     else:
+        _res = _rattle_wavfile.try_read(filename, mmap)
+        if _res is not None:
+            return _res
         fid = open(filename, 'rb')
     
     if not (was_seekable := fid.seekable()):
@@ -843,6 +847,8 @@ def write(filename, rate, data):
     if hasattr(filename, 'write'):
         fid = filename
     else:
+        if _rattle_wavfile.try_write(filename, rate, data):
+            return
         fid = open(filename, 'wb')
 
     fs = rate

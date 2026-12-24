@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from scipy import signal
+from scipy import _rattle, signal
 from scipy._rattle.tests._parity import check_parity, needs_rattle
 
 pytestmark = needs_rattle
@@ -18,6 +18,30 @@ def test_sosfilt(dtype, order, shape, axis):
                                    for i, n in enumerate(shape)], 0.25, dtype)
     check_parity("signal.sosfilt", lambda: signal.sosfilt(sos, x, axis=axis))
     check_parity("signal.sosfilt", lambda: signal.sosfilt(sos, x, axis=axis, zi=zi))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("n_sections", range(1, 11))
+@pytest.mark.parametrize("shape", [(1, 1), (3, 1100), (9, 600)])
+def test_sosfilt_section_counts(dtype, n_sections, shape):
+    sos = signal.butter(2 * n_sections, 0.3, output="sos").astype(dtype)
+    x = np.random.default_rng(4).standard_normal(shape).astype(dtype)
+    zi = np.random.default_rng(5).standard_normal((n_sections, shape[0], 2)).astype(dtype)
+    check_parity("signal.sosfilt", lambda: signal.sosfilt(sos, x, zi=zi))
+
+
+@pytest.mark.parametrize("dtype, n_sections, shape, served", [
+    ("d", 2, (4, 64), True), ("d", 2, (3, 64), False), ("d", 8, (2, 1024), True),
+    ("d", 9, (2, 1024), False), ("f", 5, (8, 64), True), ("f", 3, (7, 1024), True),
+    ("f", 5, (7, 1024), False), ("f", 2, (1023,), False),
+])
+def test_sosfilt_auto_gate(dtype, n_sections, shape, served):
+    sos = signal.butter(2 * n_sections, 0.3, output="sos").astype(dtype)
+    route = _rattle.routes()["signal.sosfilt"]
+    with _rattle.mode("auto"):
+        before = route.hits
+        signal.sosfilt(sos, np.ones(shape, dtype))
+    assert (route.hits > before) == served
 
 
 def test_sosfilt_complex_falls_through():
@@ -42,6 +66,29 @@ def test_lfilter(dtype, ba_shape, shape, axis):
     zi = rng.standard_normal(zi_shape).astype(dtype)
     check_parity("signal.lfilter", lambda: signal.lfilter(b, a, x, axis=axis))
     check_parity("signal.lfilter", lambda: signal.lfilter(b, a, x, axis=axis, zi=zi))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("order", range(1, 13))
+def test_lfilter_orders(dtype, order):
+    b, a = (c.astype(dtype) for c in signal.butter(order, 0.3))
+    rng = np.random.default_rng(6)
+    x = rng.standard_normal((3, 300)).astype(dtype)
+    zi = rng.standard_normal((3, order)).astype(dtype)
+    check_parity("signal.lfilter", lambda: signal.lfilter(b, a, x, zi=zi))
+
+
+@pytest.mark.parametrize("order", [2, 6])
+@pytest.mark.parametrize("n", [2047, 2048, 2049, 5000])
+def test_lfilter_strided_tiles(order, n):
+    # Strided lines are filtered 2048 samples at a time.
+    b, a = signal.butter(order, 0.3)
+    rng = np.random.default_rng(7)
+    x = rng.standard_normal((n, 2))
+    zi = rng.standard_normal((order, 2))
+    check_parity("signal.lfilter", lambda: signal.lfilter(b, a, x[:, 1]))
+    check_parity("signal.lfilter", lambda: signal.lfilter(b, a, x[::-1, 0]))
+    check_parity("signal.lfilter", lambda: signal.lfilter(b, a, x, axis=0, zi=zi))
 
 
 def test_lfilter_edge_cases():

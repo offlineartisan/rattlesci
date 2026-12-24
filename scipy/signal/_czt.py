@@ -30,6 +30,7 @@ import numbers
 import numpy as np
 from numpy import pi, arange
 from scipy.fft import fft, ifft, next_fast_len
+from ._rattle_sigconv import _try_czt, _try_zoom_fft
 
 __all__ = ['czt', 'zoom_fft', 'CZT', 'ZoomFFT', 'czt_points']
 
@@ -506,6 +507,9 @@ def czt(x, m=None, w=None, a=1+0j, *, axis=-1):
     >>> plt.show()
     """
     x = np.asarray(x)
+    res = _try_czt(x, m, w, a, axis)
+    if res is not None:
+        return res
     transform = CZT(x.shape[axis], m=m, w=w, a=a)
     return transform(x, axis=axis)
 
@@ -576,5 +580,8 @@ def zoom_fft(x, fn, m=None, *, fs=2, endpoint=False, axis=-1):
     >>> plt.show()
     """
     x = np.asarray(x)
+    res = _try_zoom_fft(x, fn, m, fs, endpoint, axis)
+    if res is not None:
+        return res
     transform = ZoomFFT(x.shape[axis], fn, m=m, fs=fs, endpoint=endpoint)
     return transform(x, axis=axis)

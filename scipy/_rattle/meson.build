@@ -1,4 +1,4 @@
-rattle_crate = meson.project_source_root() / 'subprojects' / 'rattle_signal'
+rattle_crate = meson.current_source_dir() / 'rattle_signal'
 cargo = find_program('cargo', native: true, required: get_option('rattle'))
 
 if cargo.found()
@@ -9,6 +9,16 @@ if cargo.found()
     rattle_outputs += ['librattle_signal_rattle.so']
   endif
 
+  rattle_linker = ''
+  foreach part: cc.cmd_array()
+    if rattle_linker == '' and not part.startswith('-') and fs.name(part) not in ['ccache', 'sccache', 'distcc', 'icecc', 'env']
+      rattle_linker = part
+    endif
+  endforeach
+  if rattle_linker == ''
+    rattle_linker = cc.cmd_array()[-1]
+  endif
+
   rattle_lib = custom_target('scipy_rattle',
     output: rattle_outputs,
     depfile: 'scipy_rattle.d',
@@ -16,7 +26,7 @@ if cargo.found()
       '--cargo', cargo, '--crate', rattle_crate,
       '--out-dir', '@OUTDIR@', '--depfile', '@DEPFILE@',
       rattle_proved ? ['--proved'] : [],
-      '--linker', cc.cmd_array()[-1]],
+      '--linker', rattle_linker],
     console: true,
     install: true,
     install_dir: py3.get_install_dir() / 'scipy' / '_rattle',

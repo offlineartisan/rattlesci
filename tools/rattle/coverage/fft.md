@@ -1,7 +1,7 @@
 # `fft` coverage
 
 Status of every public `fft`, `fft_ext`, and FFT-related `rattle_ffi` item re-exported in
-`subprojects/rattle_signal/src/lib.rs`.
+`scipy/_rattle/rattle_signal/src/lib.rs`.
 
 All routes are currently `default=False` on the `rust` backend because `pyduccfft` beats
 `rattle-signal` on at least one common size class (non-5-smooth / 7-smooth / prime / odd lengths,

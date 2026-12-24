@@ -35,6 +35,7 @@ import numpy as np
 from . import _ni_support
 from . import _nd_image
 from . import _filters
+from . import _rattle_ndgeom
 
 __all__ = ['iterate_structure', 'generate_binary_structure', 'binary_erosion',
            'binary_dilation', 'binary_opening', 'binary_closing',
@@ -257,6 +258,10 @@ def _binary_erosion(input, structure, iterations, mask, output,
     else:
         output = bool
     output = _ni_support._get_output(output, input)
+    if _rattle_ndgeom._try_binary_erosion_or_dilation(
+            input, structure, iterations, mask, output,
+            border_value, origin, invert, axes):
+        return output
     temp_needed = np.may_share_memory(input, output)
     if temp_needed:
         # input and output arrays cannot share memory
@@ -663,6 +668,10 @@ def binary_opening(input, structure=None, iterations=1, output=None,
     """
     input = np.asarray(input)
     axes = _ni_support._check_axes(axes, input.ndim)
+    res = _rattle_ndgeom._try_binary_open_close(
+        input, structure, iterations, output, origin, mask, border_value, axes, 0)
+    if res is not None:
+        return res
     num_axes = len(axes)
     if structure is None:
         structure = generate_binary_structure(num_axes, 1)
@@ -816,6 +825,10 @@ def binary_closing(input, structure=None, iterations=1, output=None,
     """
     input = np.asarray(input)
     axes = _ni_support._check_axes(axes, input.ndim)
+    res = _rattle_ndgeom._try_binary_open_close(
+        input, structure, iterations, output, origin, mask, border_value, axes, 1)
+    if res is not None:
+        return res
     num_axes = len(axes)
     if structure is None:
         structure = generate_binary_structure(num_axes, 1)
@@ -918,6 +931,10 @@ def binary_hit_or_miss(input, structure1=None, structure2=None,
     """
     input = np.asarray(input)
     axes = _ni_support._check_axes(axes, input.ndim)
+    res = _rattle_ndgeom._try_binary_hit_or_miss(
+        input, structure1, structure2, output, origin1, origin2, axes)
+    if res is not False:
+        return res[1]
     num_axes = len(axes)
     if structure1 is None:
         structure1 = generate_binary_structure(num_axes, 1)
@@ -1076,6 +1093,12 @@ def binary_propagation(input, structure=None, mask=None,
            [0, 0, 0, 0, 0, 0]])
 
     """
+    input = np.asarray(input)
+    axes = _ni_support._check_axes(axes, input.ndim)
+    res = _rattle_ndgeom._try_binary_propagation(
+        input, structure, mask, output, border_value, origin, axes)
+    if res is not None:
+        return res
     return binary_dilation(input, structure, -1, mask, output,
                            border_value, origin, axes=axes)
 
@@ -1158,6 +1181,10 @@ def binary_fill_holes(input, structure=None, output=None, origin=0, *,
 
     """
     input = np.asarray(input)
+    axes = _ni_support._check_axes(axes, input.ndim)
+    res = _rattle_ndgeom._try_binary_fill_holes(input, structure, output, origin, axes)
+    if res is not False:
+        return res
     mask = np.logical_not(input)
     tmp = np.zeros(mask.shape, bool)
     inplace = isinstance(output, np.ndarray)
@@ -1284,6 +1311,11 @@ def grey_erosion(input, size=None, footprint=None, structure=None,
     if size is None and footprint is None and structure is None:
         raise ValueError("size, footprint, or structure must be specified")
 
+    res = _rattle_ndgeom._try_grey_morph(
+        np.asarray(input), size, footprint, structure, output, mode, cval,
+        origin, axes, 0)
+    if res is not None:
+        return res
     return _filters._min_or_max_filter(input, size, footprint, structure,
                                        output, mode, cval, origin, 1,
                                        axes=axes)
@@ -1416,6 +1448,12 @@ def grey_dilation(input, size=None, footprint=None, structure=None,
     """
     if size is None and footprint is None and structure is None:
         raise ValueError("size, footprint, or structure must be specified")
+    input_arr = np.asarray(input)
+    res = _rattle_ndgeom._try_grey_morph(
+        input_arr, size, footprint, structure, output, mode, cval,
+        origin, axes, 1)
+    if res is not None:
+        return res
     if structure is not None:
         structure = np.asarray(structure)
         structure = structure[tuple([slice(None, None, -1)] *
@@ -1532,6 +1570,11 @@ def grey_opening(input, size=None, footprint=None, structure=None,
     if (size is not None) and (footprint is not None):
         warnings.warn("ignoring size because footprint is set",
                       UserWarning, stacklevel=2)
+    res = _rattle_ndgeom._try_grey_morph(
+        np.asarray(input), size, footprint, structure, output, mode, cval,
+        origin, axes, 2)
+    if res is not None:
+        return res
     tmp = grey_erosion(input, size, footprint, structure, None, mode,
                        cval, origin, axes=axes)
     return grey_dilation(tmp, size, footprint, structure, output, mode,
@@ -1624,6 +1667,11 @@ def grey_closing(input, size=None, footprint=None, structure=None,
     if (size is not None) and (footprint is not None):
         warnings.warn("ignoring size because footprint is set",
                       UserWarning, stacklevel=2)
+    res = _rattle_ndgeom._try_grey_morph(
+        np.asarray(input), size, footprint, structure, output, mode, cval,
+        origin, axes, 3)
+    if res is not None:
+        return res
     tmp = grey_dilation(input, size, footprint, structure, None, mode,
                         cval, origin, axes=axes)
     return grey_erosion(tmp, size, footprint, structure, output, mode,
@@ -1740,6 +1788,11 @@ def morphological_gradient(input, size=None, footprint=None, structure=None,
            [0, 0, 0, 0, 0, 0, 0]])
 
     """
+    res = _rattle_ndgeom._try_grey_morph(
+        np.asarray(input), size, footprint, structure, output, mode, cval,
+        origin, axes, 6)
+    if res is not None:
+        return res
     tmp = grey_dilation(input, size, footprint, structure, None, mode,
                         cval, origin, axes=axes)
     if isinstance(output, np.ndarray):
@@ -1796,6 +1849,11 @@ def morphological_laplace(input, size=None, footprint=None, structure=None,
 
     """
     input = np.asarray(input)
+    res = _rattle_ndgeom._try_grey_morph(
+        input, size, footprint, structure, output, mode, cval,
+        origin, axes, 7)
+    if res is not None:
+        return res
     tmp1 = grey_dilation(input, size, footprint, structure, None, mode,
                          cval, origin, axes=axes)
     if isinstance(output, np.ndarray):
@@ -1885,6 +1943,11 @@ def white_tophat(input, size=None, footprint=None, structure=None,
     if (size is not None) and (footprint is not None):
         warnings.warn("ignoring size because footprint is set",
                       UserWarning, stacklevel=2)
+    res = _rattle_ndgeom._try_grey_morph(
+        input, size, footprint, structure, output, mode, cval,
+        origin, axes, 4)
+    if res is not None:
+        return res
     tmp = grey_erosion(input, size, footprint, structure, None, mode,
                        cval, origin, axes=axes)
     tmp = grey_dilation(tmp, size, footprint, structure, output, mode,
@@ -1970,6 +2033,11 @@ def black_tophat(input, size=None, footprint=None, structure=None, output=None,
     if (size is not None) and (footprint is not None):
         warnings.warn("ignoring size because footprint is set",
                       UserWarning, stacklevel=2)
+    res = _rattle_ndgeom._try_grey_morph(
+        input, size, footprint, structure, output, mode, cval,
+        origin, axes, 5)
+    if res is not None:
+        return res
     tmp = grey_dilation(input, size, footprint, structure, None, mode,
                         cval, origin, axes=axes)
     tmp = grey_erosion(tmp, size, footprint, structure, output, mode,
@@ -2145,6 +2213,11 @@ def distance_transform_bf(input, metric="euclidean", sampling=None,
     _distance_transform_arg_check(
         dt_inplace, ft_inplace, return_distances, return_indices
     )
+    res = _rattle_ndgeom._try_bf(
+        np.asarray(input), metric, sampling, return_distances, return_indices,
+        distances, indices)
+    if res is not False:
+        return res[1]
 
     tmp1 = np.asarray(input) != 0
     struct = generate_binary_structure(tmp1.ndim, tmp1.ndim)
@@ -2358,6 +2431,10 @@ def distance_transform_cdt(input, metric='chessboard', return_distances=True,
         dt_inplace, ft_inplace, return_distances, return_indices
     )
     input = np.asarray(input)
+    res = _rattle_ndgeom._try_cdt(
+        input, metric, return_distances, return_indices, distances, indices)
+    if res is not False:
+        return res[1]
     if isinstance(metric, str):
         if metric in ['taxicab', 'cityblock', 'manhattan']:
             rank = input.ndim
@@ -2563,6 +2640,11 @@ def distance_transform_edt(input, sampling=None, return_distances=True,
     _distance_transform_arg_check(
         dt_inplace, ft_inplace, return_distances, return_indices
     )
+    res = _rattle_ndgeom._try_edt(
+        np.asarray(input), sampling, return_distances, return_indices,
+        distances, indices)
+    if res is not False:
+        return res[1]
 
     # calculate the feature transform
     input = np.atleast_1d(np.where(input, 1, 0).astype(np.int8))

@@ -1,4 +1,4 @@
-"""Routing between SciPy's compiled kernels and the vendored ``rattle-signal`` crate.
+"""Routing between SciPy's compiled kernels and the in-tree ``rattle-signal`` crate.
 
 Each kernel that ``rattle-signal`` can take over is a `Route`. A shim module next to
 SciPy's own extension (for example ``scipy/ndimage/_rattle_nd_image.py``) has the same

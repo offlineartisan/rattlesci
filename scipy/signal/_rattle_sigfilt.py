@@ -8,7 +8,8 @@ from ._spline import sepfir2d as _native_sepfir2d
 if AVAILABLE:
     from scipy._rattle import _c_sigfilt
 
-_LFILTER = Route("signal.lfilter")
+_LFILTER = Route("signal.lfilter",
+                 note="auto-gated to orders 1-10 and at least 1024 samples")
 _UPFIRDN = Route("signal.upfirdn")
 _SOSFILTFILT = Route("signal.sosfiltfilt")
 _SEPFIR2D = Route("signal.sepfir2d")
@@ -74,7 +75,7 @@ def _try_linear_filter(b, a, x, axis, zi):
     nfilt = max(b_arr.size, a_arr.size)
     if nfilt < 2:
         return None
-    if get_mode() == "auto" and (nfilt != 3 or x_arr.size < 1024):
+    if get_mode() == "auto" and (nfilt > 11 or x_arr.size < 1024):
         return None
 
     b_c = np.ascontiguousarray(b_arr, dtype=dtype)

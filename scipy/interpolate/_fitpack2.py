@@ -26,6 +26,7 @@ import numpy as np
 
 from . import _fitpack_impl
 from . import _fitpack  # type:ignore[attr-defined]
+from . import _rattle_interpnd
 from scipy._lib._array_api import xp_capabilities
 
 
@@ -1437,7 +1438,7 @@ class _BivariateSplineBase:
                 if not ier == 0:
                     raise ValueError(f"Error code returned by parder: {ier}")
             else:
-                z, ier = _fitpack.bispev(tx, ty, c, kx, ky, x, y)
+                z, ier = _rattle_interpnd.bispev(tx, ty, c, kx, ky, x, y)
                 if not ier == 0:
                     raise ValueError(f"Error code returned by bispev: {ier}")
         else:
@@ -1456,7 +1457,7 @@ class _BivariateSplineBase:
                 if not ier == 0:
                     raise ValueError(f"Error code returned by pardeu: {ier}")
             else:
-                z, ier = _fitpack.bispeu(tx, ty, c, kx, ky, x, y)
+                z, ier = _rattle_interpnd.bispeu(tx, ty, c, kx, ky, x, y)
                 if not ier == 0:
                     raise ValueError(f"Error code returned by bispeu: {ier}")
 

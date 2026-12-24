@@ -8,6 +8,14 @@ from . import _signaltools
 from ._short_time_fft import ShortTimeFFT, FFT_MODE_TYPE
 from .windows import get_window
 from ._arraytools import const_ext, even_ext, odd_ext, zero_ext
+from ._rattle_sigconv import (
+    _try_coherence,
+    _try_csd,
+    _try_istft_ola,
+    _try_spectrogram,
+    _try_stft,
+    _try_welch,
+)
 import warnings
 from typing import cast, Literal
 
@@ -679,6 +687,11 @@ def welch(x, fs=1.0, window='hann_periodic', nperseg=None, noverlap=None, nfft=N
     >>> plt.show()
 
     """
+    x_arr = np.asarray(x)
+    res = _try_welch(x_arr, fs, window, nperseg, noverlap, nfft, detrend,
+                     return_onesided, scaling, axis, average)
+    if res is not None:
+        return res
     freqs, Pxx = csd(x, x, fs=fs, window=window, nperseg=nperseg,
                      noverlap=noverlap, nfft=nfft, detrend=detrend,
                      return_onesided=return_onesided, scaling=scaling,
@@ -871,6 +884,10 @@ def csd(x, y, fs=1.0, window='hann_periodic', nperseg=None, noverlap=None, nfft=
 
     if not same_data:
         y = np.asarray(y)
+        res = _try_csd(x, y, fs, window, nperseg, noverlap, nfft, detrend,
+                       return_onesided, scaling, axis, average)
+        if res is not None:
+            return res
         # Check if we can broadcast the outer axes together
         x_outer, y_outer  = list(x.shape), list(y.shape)
         x_outer.pop(axis)
@@ -1120,6 +1137,11 @@ def spectrogram(x, fs=1.0, window=('tukey_periodic', .25), nperseg=None, noverla
     if mode not in modelist:
         raise ValueError(f'unknown value for mode {mode}, must be one of {modelist}')
 
+    if mode == 'psd':
+        res = _try_spectrogram(np.asarray(x), fs, window, nperseg, noverlap, nfft,
+                               detrend, return_onesided, scaling, axis, mode)
+        if res is not None:
+            return res
     # need to set default for nperseg before setting default for noverlap below
     window, nperseg = _triage_segments(window, nperseg,
                                        input_length=x.shape[axis])
@@ -1610,6 +1632,11 @@ def stft(x, fs=1.0, window='hann_periodic', nperseg=256, noverlap=None, nfft=Non
     elif scaling != 'spectrum':
         raise ValueError(f"Parameter {scaling=} not in ['spectrum', 'psd']!")
 
+    res = _try_stft(np.asarray(x), fs, window, nperseg, noverlap, nfft, detrend,
+                    return_onesided, boundary, padded, axis, scaling)
+    if res is not None:
+        return res
+
     freqs, time, Zxx = _spectral_helper(x, x, fs, window, nperseg, noverlap,
                                         nfft, detrend, return_onesided,
                                         scaling=scaling, axis=axis,
@@ -1880,11 +1907,18 @@ def istft(Zxx, fs=1.0, window='hann_periodic', nperseg=None, noverlap=None, nfft
         win = win.astype(xsubs.dtype)
 
     if scaling == 'spectrum':
-        xsubs *= win.sum()
+        scale = win.sum()
     elif scaling == 'psd':
-        xsubs *= np.sqrt(fs * sum(win**2))
+        scale = np.sqrt(fs * sum(win**2))
     else:
         raise ValueError(f"Parameter {scaling=} not in ['spectrum', 'psd']!")
+
+    if input_onesided and xsubs.ndim == 2:
+        res = _try_istft_ola(xsubs, win, nperseg, nstep, scale, boundary, fs)
+        if res is not None:
+            return res
+
+    xsubs *= scale
 
     # Construct the output from the ifft segments
     # This loop could perhaps be vectorized/strided somehow...
@@ -2030,6 +2064,10 @@ def coherence(x, y, fs=1.0, window='hann_periodic', nperseg=None, noverlap=None,
     >>> plt.show()
 
     """
+    res = _try_coherence(np.asarray(x), np.asarray(y), fs, window, nperseg,
+                         noverlap, nfft, detrend, axis)
+    if res is not None:
+        return res
     freqs, Pxx = welch(x, fs=fs, window=window, nperseg=nperseg,
                        noverlap=noverlap, nfft=nfft, detrend=detrend,
                        axis=axis)

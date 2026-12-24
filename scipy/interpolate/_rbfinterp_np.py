@@ -2,6 +2,7 @@ import numpy as np
 from numpy.linalg import LinAlgError
 from scipy.linalg.lapack import get_lapack_funcs
 from ._rbfinterp_common import _monomial_powers_impl
+from . import _rattle_interpnd
 
 from ._rbfinterp_pythran import (
     _build_system as _pythran_build_system,
@@ -89,6 +90,11 @@ def _build_and_solve_system(y, d, smoothing, kernel, epsilon, powers, xp):
     return shift, scale, coeffs
 
 def compute_interpolation(x, y, kernel, epsilon, powers, shift, scale, coeffs, xp):
+    res = _rattle_interpnd.rbf_eval(
+        x, y, kernel, epsilon, powers, shift, scale, coeffs
+    )
+    if res is not None:
+        return res
     vec = _build_evaluation_coefficients(
         x, y, kernel, epsilon, powers, shift, scale, xp
     )

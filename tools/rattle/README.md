@@ -1,8 +1,9 @@
 # rattle-signal in this fork
 
-This fork is SciPy 1.18.1 with the [`rattle-signal`](../../subprojects/rattle_signal) crate vendored and
-wired in behind SciPy's public API. Validation, error messages, docstrings and array-API handling stay
-SciPy's. The crate replaces the kernels underneath.
+This fork is SciPy 1.18.1 with the [`rattle-signal`](../../scipy/_rattle/rattle_signal) crate and its
+[`rattle_opt`](../../scipy/_rattle/rattle_signal/rattle_opt) proofs kept in-tree and wired in behind
+SciPy's public API. Validation, error messages, docstrings and array-API handling stay SciPy's. The
+crate replaces the kernels underneath.
 
 ## How a call is routed
 
@@ -12,13 +13,27 @@ SciPy's. The crate replaces the kernels underneath.
    `Route`. If the route is on and the arguments are covered, the shim calls the Cython binding. In every
    other case it calls SciPy's own kernel with the arguments untouched.
 3. The binding (`scipy/_rattle/_c_<area>.pyx`) releases the GIL and calls a `rsci_*` function.
-4. `subprojects/rattle_signal/capi/src/<area>.rs` turns pointers into slices and calls the crate.
+4. `scipy/_rattle/rattle_signal/capi/src/<area>.rs` turns pointers into slices and calls the crate.
 
 `SCIPY_RATTLE` picks the routes: `auto` (default), `all`, `off`, or patterns such as `ndimage.*`. See
 `scipy/_rattle/__init__.py`. Without `cargo` at build time, SciPy builds and runs on its own kernels.
 
 Upstream functions with no compiled kernel (written in Python) have no extension to stand in for. For
 those, put the shim call inside the function, after its validation.
+
+## Proved build
+
+The default build needs only `cargo`. `build --proved` also needs x86-64 Linux with AVX2, Bazelisk installed as
+`bazel`, and the Rattle compiler:
+
+```sh
+tools/rattle/dev toolchain                # download the pinned sources into .rattle/ (1 GB)
+tools/rattle/dev toolchain ~/rattlecage   # or link a rattlecage checkout you already have
+tools/rattle/dev build --proved
+```
+
+There is no prebuilt compiler. After a download, `toolchain` prints the commands that build one, which takes 4
+to 6 hours and needs 32 GiB of memory. Set `RATTLE_ROOT` to use a checkout for one command without linking it.
 
 ## Areas
 
@@ -55,22 +70,25 @@ those, put the shim call inside the function, after its validation.
   falling through.
 
 Each area keeps `tools/rattle/coverage/<area>.md`: one row per public crate item (the re-exports in
-`subprojects/rattle_signal/src/lib.rs`) with the route that uses it, or the reason it has none.
+`scipy/_rattle/rattle_signal/src/lib.rs`) with the route that uses it, or the reason it has none.
 
 ## Working on it
 
 ```
 tools/rattle/dev setup            # once per checkout
-tools/rattle/dev build
+tools/rattle/dev build            # pure-Rust backend (default)
+tools/rattle/dev build --proved   # verify proofs and link proved AVX2 kernels
+tools/rattle/dev prove            # run Bazel proof checks & build proved .so directly
 tools/rattle/dev test --pyargs scipy._rattle -n 4 -q
 SCIPY_RATTLE=all tools/rattle/dev test --pyargs scipy.ndimage -n 4 -q
 tools/rattle/dev bench ndfilters
-tools/rattle/dev crate
+tools/rattle/dev crate            # fmt, clippy, and unit tests (add --proved for rattle feature)
 ```
 
 Fortran, OpenBLAS and the compilers come from SciPy's own `pixi` environments, so nothing needs root.
 
-The proved AVX2 kernels are optional: configure with `-Drattle-proved=true`. That runs Bazel on
-`rattle_opt/`, checks the proofs, and installs `librattle_signal_rattle.so` next to
-`libscipy_rattle.so`. It needs the Rattle toolchain at the path in `rattle_opt/MODULE.bazel`.
-`scipy._rattle.backend()` reports which build is running.
+The proved AVX2 kernels are optional: pass `--proved` (or configure with `-Drattle-proved=true`).
+That runs Bazel on `scipy/_rattle/rattle_signal/rattle_opt/`, checks the proofs, and installs
+`librattle_signal_rattle.so` next to `libscipy_rattle.so`. It needs the Rattle toolchain at the
+path in `rattle_opt/MODULE.bazel` (overridable via `RATTLE_ROOT`). `scipy._rattle.backend()`
+reports which build is running.

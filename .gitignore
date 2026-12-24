@@ -299,5 +299,6 @@ scipy/optimize/cython_optimize/_zeros.pyx
 
 # rattle-signal build output #
 ##############################
-subprojects/rattle_signal/target/
-subprojects/rattle_signal/rattle_opt/bazel-*
+scipy/_rattle/rattle_signal/target/
+scipy/_rattle/rattle_signal/rattle_opt/bazel-*
+/.rattle
