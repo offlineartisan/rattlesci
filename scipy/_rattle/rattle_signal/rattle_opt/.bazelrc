@@ -2,5 +2,8 @@ build --@rules_rust//rust/toolchain/channel=nightly
 build --incompatible_strict_action_env
 build --keep_going
 test --test_output=errors
+# Nothing here uses Java. A JDK found under /usr makes rules_java glob all of /usr/lib, where a ':' in a file
+# name is an error, so point it at a folder that has none.
+build --repo_env=JAVA_HOME=/var/empty
 try-import %workspace%/../../../../.rattle/rattle/user.bazelrc
 try-import %workspace%/.bazelrc.local
